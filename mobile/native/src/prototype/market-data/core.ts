@@ -25,7 +25,7 @@ export type SourceId = 'chainlink' | 'sec' | 'federal-reserve' | 'gdelt' | 'cent
 export type MarketSource = { id: SourceId; name: string; url: string; referenceUrl?: string; transportName?: string; developmentOnly: boolean };
 export type MarketLimitation = 'public_data_not_advice' | 'onchain_reference_only' | 'not_realtime'
   | 'latest_filings_only' | 'metadata_only' | 'index_time_not_publication' | 'sample_not_market_ranking'
-  | 'missing_values' | 'source_time_unknown';
+  | 'missing_values' | 'source_time_unknown' | 'sampled_trajectory_partial';
 export type MarketErrorCode = 'invalid_query' | 'cancelled' | 'timeout' | 'network'
   | 'redirect' | 'http' | 'rate_limited' | 'too_large' | 'stream_unavailable' | 'invalid_data' | 'browser_unsupported' | 'news_service_unavailable';
 export class MarketDataError extends Error {
@@ -40,9 +40,11 @@ export class MarketDataError extends Error {
     this.retryAfterMs = retryAfterMs;
   }
 }
+export type CryptoSample = { priceUsd: number; asOf: string };
+export type CryptoLatest = { roundId: bigint; priceUsd: number; asOf: string };
 export type CryptoRecord = {
-  id: string; name: string; symbol: string; priceUsd: number | null; change24hPct: number | null;
-  volume24hUsd: number | null; marketCapUsd: number | null; rank: number | null; asOf: string | null;
+  id: string; name: string; symbol: string; priceUsd: number | null; asOf: string | null;
+  windowChangePct: number | null; windowSpanHours: number | null; samples: CryptoSample[];
 };
 export type FilingRecord = {
   form: string; filingDate: string; reportDate: string | null; acceptedAt: string | null;
@@ -192,6 +194,44 @@ export function cryptoReadRequest(query: Extract<MarketQuery, { kind: 'crypto' }
     { jsonrpc: '2.0', id: 3, method: 'eth_call', params: [{ to, data: '0xfeaf968c' }, 'latest'] },
   ];
 }
+
+/** Round offsets probed with read-only getRoundData; dense near the latest round, sparse for older context. */
+export const CRYPTO_TRAJECTORY_OFFSETS = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 64, 256] as const;
+export type CryptoTrajectoryRequest = ReturnType<typeof cryptoTrajectoryRequest>;
+/** Probe the sampled rounds below the latest one; the latest round itself is never re-probed. */
+export function cryptoTrajectoryRequest(query: Extract<MarketQuery, { kind: 'crypto' }>, latestRoundId: bigint): { jsonrpc: '2.0'; id: number; method: 'eth_call'; params: [{ to: string; data: string }, 'latest'] }[] {
+  validateMarketQuery(query);
+  if (latestRoundId <= 0n || latestRoundId > (1n << 80n) - 1n) throw new MarketDataError('invalid_data');
+  const to = CRYPTO_ASSETS[query.asset].proxy;
+  const probes: { jsonrpc: '2.0'; id: number; method: 'eth_call'; params: [{ to: string; data: string }, 'latest'] }[] = [];
+  for (let index = 0; index < CRYPTO_TRAJECTORY_OFFSETS.length; index++) {
+    const offset = BigInt(CRYPTO_TRAJECTORY_OFFSETS[index]);
+    if (latestRoundId > offset) probes.push({ jsonrpc: '2.0', id: index + 1, method: 'eth_call', params: [{ to, data: `0x9a6fc8f5${(latestRoundId - offset).toString(16).padStart(64, '0')}` }, 'latest'] });
+  }
+  return probes;
+}
+function parseRoundWords(hex: string, wordCount = 5): bigint[] {
+  if (!Number.isInteger(wordCount) || wordCount < 1 || wordCount > 5 || !new RegExp(`^0x[0-9a-fA-F]{${64 * wordCount}}$`).test(hex)) throw new MarketDataError('invalid_data');
+  return Array.from({ length: wordCount }, (_, index) => BigInt(`0x${hex.slice(2 + index * 64, 66 + index * 64)}`));
+}
+const CRYPTO_MAX_PRICE = 1_000_000_000;
+function decodeRoundData(result: string): { roundId: bigint; priceUsd: number; asOf: string } {
+  const [roundId, answer, startedAt, updatedAt, answeredInRound] = parseRoundWords(result);
+  const maxRound = (1n << 80n) - 1n;
+  if (roundId === 0n || roundId > maxRound || answeredInRound < roundId || answeredInRound > maxRound
+    || answer <= 0n || answer > BigInt(Number.MAX_SAFE_INTEGER) || startedAt === 0n || startedAt > updatedAt
+    || updatedAt === 0n) throw new MarketDataError('invalid_data');
+  const priceUsd = Number(answer) / 100_000_000;
+  if (!Number.isFinite(priceUsd) || priceUsd <= 0 || priceUsd > CRYPTO_MAX_PRICE) throw new MarketDataError('invalid_data');
+  return { roundId, priceUsd, asOf: new Date(Number(updatedAt) * 1000).toISOString() };
+}
+/** Strict per-round decode for trajectory probes: the returned round must equal the requested one. */
+function decodeTrajectoryRound(result: string, requestedRoundId: bigint, fetchedAt: string): CryptoSample {
+  const round = decodeRoundData(result);
+  const fetchedSeconds = BigInt(Math.floor(Date.parse(fetchedAt) / 1000));
+  if (round.roundId !== requestedRoundId || BigInt(Math.floor(Date.parse(round.asOf) / 1000)) > fetchedSeconds) throw new MarketDataError('invalid_data');
+  return { priceUsd: round.priceUsd, asOf: round.asOf };
+}
 export function parseCryptoReport(value: unknown, query: Extract<MarketQuery, { kind: 'crypto' }>, fetchedAt: string): Extract<MarketReport, { kind: 'crypto' }> {
   validateMarketQuery(query);
   if (!timestamp(fetchedAt) || !Array.isArray(value) || value.length !== 3) throw new MarketDataError('invalid_data');
@@ -207,21 +247,47 @@ export function parseCryptoReport(value: unknown, query: Extract<MarketQuery, { 
   // Ethereum mainnet and these three verified USD feed proxies use 8 decimals.
   if (results.get(1) !== '0x1' || !/^0x[0-9a-fA-F]{64}$/.test(decimals) || BigInt(decimals) !== 8n
     || !/^0x[0-9a-fA-F]{320}$/.test(round)) throw new MarketDataError('invalid_data');
-  const words = Array.from({ length: 5 }, (_, index) => BigInt(`0x${round.slice(2 + index * 64, 66 + index * 64)}`));
-  const [roundId, answer, startedAt, updatedAt, answeredInRound] = words;
-  const maxRound = (1n << 80n) - 1n;
+  const [, , , updatedAt] = parseRoundWords(round);
   const fetchedSeconds = BigInt(Math.floor(Date.parse(fetchedAt) / 1000));
   // A negative int256 has its high bit set, hence also exceeds this exact-number bound.
-  if (roundId === 0n || roundId > maxRound || answeredInRound < roundId || answeredInRound > maxRound
-    || answer <= 0n || answer > BigInt(Number.MAX_SAFE_INTEGER) || startedAt === 0n || startedAt > updatedAt
-    || updatedAt === 0n || updatedAt > fetchedSeconds) throw new MarketDataError('invalid_data');
-  const expected = CRYPTO_ASSETS[query.asset];
-  const asOf = new Date(Number(updatedAt) * 1000).toISOString();
-  const priceUsd = Number(answer) / 100_000_000;
-  if (!Number.isFinite(priceUsd) || priceUsd <= 0) throw new MarketDataError('invalid_data');
-  const record: CryptoRecord = { id: expected.id, name: expected.name, symbol: expected.symbol, priceUsd,
-    asOf, change24hPct: null, volume24hUsd: null, marketCapUsd: null, rank: null };
-  return { ...reportBase(query, fetchedAt, asOf, ['onchain_reference_only', 'not_realtime']), kind: 'crypto', query, records: [record] };
+  if (updatedAt > fetchedSeconds) throw new MarketDataError('invalid_data');
+  const latest = decodeRoundData(round);
+  const record: CryptoRecord = { id: CRYPTO_ASSETS[query.asset].id, name: CRYPTO_ASSETS[query.asset].name, symbol: CRYPTO_ASSETS[query.asset].symbol, priceUsd: latest.priceUsd,
+    asOf: latest.asOf, windowChangePct: null, windowSpanHours: null, samples: [{ priceUsd: latest.priceUsd, asOf: latest.asOf }] };
+  return { ...reportBase(query, fetchedAt, latest.asOf, ['onchain_reference_only', 'not_realtime']), kind: 'crypto', query, records: [record] };
+}
+
+/** Attach sampled trajectory rounds to a parsed latest-round crypto report. Absent rounds stay absent; no fabrication. */
+export function attachCryptoTrajectory(report: Extract<MarketReport, { kind: 'crypto' }>, value: unknown, latestRoundId: bigint): Extract<MarketReport, { kind: 'crypto' }> {
+  validateMarketQuery(report.query);
+  const latest = report.records[0];
+  if (!latest?.asOf || latest.samples.length !== 1 || latest.samples[0].asOf !== latest.asOf) throw new MarketDataError('invalid_data');
+  const latestTime = Date.parse(latest.asOf);
+  const probes = cryptoTrajectoryRequest(report.query, latestRoundId);
+  if (probes.length === 0) return report;
+  if (!Array.isArray(value) || value.length !== probes.length) throw new MarketDataError('invalid_data');
+  const samples: CryptoSample[] = [];
+  for (let index = 0; index < probes.length; index++) {
+    const row = object(value[index]);
+    const probe = probes[index];
+    if (row.jsonrpc !== '2.0' || row.id !== probe.id || Object.hasOwn(row, 'error')) continue;
+    if (typeof row.result !== 'string' || !/^0x[0-9a-fA-F]{320}$/.test(row.result)) throw new MarketDataError('invalid_data');
+    const requested = latestRoundId - BigInt(CRYPTO_TRAJECTORY_OFFSETS[index]);
+    const sample = decodeTrajectoryRound(row.result, requested, report.fetchedAt);
+    if (Date.parse(sample.asOf) >= latestTime) throw new MarketDataError('invalid_data');
+    samples.push(sample);
+  }
+  if (!samples.length) return report;
+  const ordered = [latest.samples[0], ...samples].sort((a, b) => Date.parse(a.asOf) - Date.parse(b.asOf));
+  // Baseline: the sample closest to 24 hours old, within 12-36 hours of the latest round.
+  const baseline = ordered.filter(sample => { const age = latestTime - Date.parse(sample.asOf); return age >= 12 * 3_600_000 && age <= 36 * 3_600_000; })
+    .sort((a, b) => Math.abs(latestTime - 24 * 3_600_000 - Date.parse(a.asOf)) - Math.abs(latestTime - 24 * 3_600_000 - Date.parse(b.asOf)))[0];
+  const spanMs = baseline ? latestTime - Date.parse(baseline.asOf) : null;
+  const windowChangePct = baseline && baseline.priceUsd > 0 && spanMs !== null && spanMs > 0
+    ? Number(((latest.samples[0].priceUsd - baseline.priceUsd) / baseline.priceUsd * 100).toFixed(2)) : null;
+  const record: CryptoRecord = { ...latest, windowChangePct, windowSpanHours: spanMs !== null && spanMs > 0 ? Math.round(spanMs / 3_600_000) : null, samples: ordered };
+  const limitations = samples.length < probes.length ? [...report.limitations, 'sampled_trajectory_partial' as const] : report.limitations;
+  return { ...report, records: [record], limitations };
 }
 export function parseFilingsReport(value: unknown, query: Extract<MarketQuery, { kind: 'filings' }>, fetchedAt: string): Extract<MarketReport, { kind: 'filings' }> {
   validateMarketQuery(query);
@@ -362,7 +428,7 @@ export function parseFedReport(xml: string, query: Extract<MarketQuery, { kind: 
 
 const LIMITATIONS: Record<MarketLimitation, [string, string]> = {
   public_data_not_advice: ['公开资料仅供研究，不构成投资建议。', 'Public information for research, not investment advice.'],
-  onchain_reference_only: ['Chainlink 链上参考价按偏差或心跳更新，仅提供价格与更新时间；不含成交量、市值或 24 小时涨跌，不是交易报价。', 'Chainlink onchain reference prices update on deviation or heartbeat triggers. Only price and update time are supplied; no volume, market cap or 24-hour change, and no executable trading quote.'],
+  onchain_reference_only: ['Chainlink 链上参考价按偏差或心跳更新，仅提供价格与更新时间；不含成交量或市值，不是交易报价。下方变化与轨迹由有限的历史轮次采样计算，不是完整历史。', 'Chainlink onchain reference prices update on deviation or heartbeat triggers. Only price and update time are supplied; no volume or market cap, and no executable trading quote. The change and trajectory below are computed from a bounded sample of historical rounds, not a complete history.'],
   not_realtime: ['来源可能延迟；以标明的数据时间为准。', 'The source may be delayed; use the stated source time.'],
   latest_filings_only: ['仅展示返回资料中最近 10 份申报的元数据，不含文件全文。', 'Metadata for up to 10 recent filings, without document text.'],
   metadata_only: ['仅展示公开标题、链接和简短摘要，不抓取文章全文。', 'Public titles, links and short summaries only; no full-text retrieval.'],
@@ -370,6 +436,7 @@ const LIMITATIONS: Record<MarketLimitation, [string, string]> = {
   sample_not_market_ranking: ['主题计数仅根据本次返回样本的关键词规则，不是全网热度排名。', 'Topic counts use keyword rules on this returned sample, not a global popularity ranking.'],
   missing_values: ['部分行情字段缺失，保留为空，不按零处理。', 'Some market fields are unavailable and remain null, not zero.'],
   source_time_unknown: ['来源未提供可验证的数据时间。', 'The source did not provide a valid data timestamp.'],
+  sampled_trajectory_partial: ['轮次轨迹来自固定偏移的有限采样，缺失轮次保持缺失；参考变化对应实际采样跨度，不一定是完整 24 小时。', 'The round trajectory is a bounded sample at fixed offsets; absent rounds stay absent. The reference change covers the sampled span, which is not necessarily a full 24 hours.'],
 };
 export function marketLimitationText(code: MarketLimitation, locale: 'zh' | 'en'): string { return LIMITATIONS[code][locale === 'zh' ? 0 : 1]; }
 const ERRORS: Record<MarketErrorCode, [string, string]> = {
@@ -432,11 +499,16 @@ function researchQuote(lines: string[], index: number, locale: 'zh' | 'en'): str
 }
 function researchRecords(report: MarketReport, locale: 'zh' | 'en'): string[] {
   const zh = locale === 'zh';
-  if (report.kind === 'crypto') return report.records.map((record, index) => researchQuote([
-    `${zh ? '资产' : 'Asset'}: ${record.name} (${record.symbol})`,
-    `${zh ? '链上参考价' : 'Onchain reference price'}: ${researchNumber(record.priceUsd, locale, ' USD')}`,
-    `${zh ? '行情更新时间' : 'Market data updated'}: ${researchTime(record.asOf, locale)}`,
-  ], index, locale));
+  if (report.kind === 'crypto') return report.records.map((record, index) => {
+    const lines = [
+      `${zh ? '资产' : 'Asset'}: ${record.name} (${record.symbol})`,
+      `${zh ? '链上参考价' : 'Onchain reference price'}: ${researchNumber(record.priceUsd, locale, ' USD')}`,
+      `${zh ? '行情更新时间' : 'Market data updated'}: ${researchTime(record.asOf, locale)}`,
+    ];
+    if (record.windowChangePct !== null && record.windowSpanHours !== null) lines.push(`${zh ? `近 ${record.windowSpanHours} 小时参考变化（采样跨度）` : `Reference change over the last ${record.windowSpanHours} hours (sampled span)`}: ${record.windowChangePct > 0 ? '+' : ''}${record.windowChangePct}%`);
+    if (record.samples.length > 1) lines.push(`${zh ? `轮次采样轨迹（${record.samples.length} 点，时间从旧到新）` : `Round sample trajectory (${record.samples.length} points, oldest to newest)`}: ${record.samples.map(sample => `${sample.priceUsd} USD @ ${researchTime(sample.asOf, locale)}`).join(zh ? '；' : '; ')}`);
+    return researchQuote(lines, index, locale);
+  });
   if (report.kind === 'filings') return report.records.map((record, index) => researchQuote([
     `${zh ? '申报类型' : 'Filing form'}: ${record.form}`,
     `${zh ? '申报日期' : 'Filing date'}: ${researchTime(record.filingDate, locale)}`,

@@ -78,8 +78,71 @@ test('release crypto performs one anonymous read-only RPC batch without developm
       ]);
       return withUrl(payload(coin), url);
     } });
+    // roundId 1 has no probeable offsets, so the trajectory step is skipped entirely.
     assert.equal(calls, 1); assert.equal(result.records[0].priceUsd, 100); assert.equal(result.records[0].symbol, asset);
+    assert.equal(result.records[0].samples.length, 1);
   }
+});
+
+const trajectoryLatest = 129127208515966887178n;
+const trajectoryFirst = [
+  { jsonrpc: '2.0', id: 1, result: '0x1' },
+  { jsonrpc: '2.0', id: 2, result: `0x${word(8)}` },
+  { jsonrpc: '2.0', id: 3, result: `0x${[trajectoryLatest, 10050000000n, 1793102340n, 1793102340n, trajectoryLatest].map(word).join('')}` },
+];
+
+test('crypto trajectory issues exactly one second read-only batch and attaches absent-round tolerance', async () => {
+  const bodies = [];
+  const result = await requestMarketReport(crypto, { transport: async (url, init) => {
+    bodies.push(JSON.parse(init.body));
+    if (bodies.length === 1) return withUrl(payload(trajectoryFirst), url);
+    // Every probe comes back as a JSON-RPC error (absent round): the report keeps the latest round only.
+    const probes = bodies[1].map(probe => ({ jsonrpc: '2.0', id: probe.id, error: { code: -32000, message: 'round not found' } }));
+    return withUrl(payload(probes), url);
+  } });
+  assert.equal(bodies.length, 2);
+  const probes = bodies[1];
+  assert.equal(probes.length, 12);
+  const offsets = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 64, 256];
+  for (let index = 0; index < probes.length; index++) {
+    assert.equal(probes[index].method, 'eth_call');
+    assert.equal(probes[index].params[0].to, '0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c');
+    assert.ok(probes[index].params[0].data.startsWith('0x9a6fc8f5'));
+    assert.equal(BigInt(`0x${probes[index].params[0].data.slice(10)}`), trajectoryLatest - BigInt(offsets[index]));
+  }
+  assert.equal(result.records[0].samples.length, 1);
+  assert.equal(result.records[0].priceUsd, 100.5);
+  assert.ok(!result.limitations.includes('sampled_trajectory_partial'));
+});
+
+test('a failing trajectory step degrades to the plain latest-round report without retry', async () => {
+  for (const failure of [new Response('PRIVATE_UPSTREAM', { status: 500 }), new Response('slow down', { status: 429, headers: { 'Retry-After': '120' } })]) {
+    let calls = 0;
+    const result = await requestMarketReport(crypto, { transport: async (url, init) => {
+      calls++;
+      if (calls === 1) return withUrl(payload(trajectoryFirst), url);
+      return withUrl(new Response(failure.body, { status: failure.status, headers: { 'Retry-After': failure.headers.get('Retry-After') ?? '' } }), url);
+    } });
+    assert.equal(calls, 2);
+    assert.equal(result.records[0].priceUsd, 100.5);
+    assert.equal(result.records[0].samples.length, 1);
+  }
+});
+
+test('user cancellation during the trajectory step still cancels and rejects', async () => {
+  const external = new AbortController(); let calls = 0; let signal;
+  const secondCall = new Promise(resolve => { globalThis.pendingSecond = resolve; });
+  const pending = requestMarketReport(crypto, { signal: external.signal, transport: async (url, init) => {
+    calls++; signal = init.signal;
+    if (calls === 1) return withUrl(payload(trajectoryFirst), url);
+    globalThis.pendingSecond();
+    return new Promise(() => undefined);
+  } });
+  const rejected = fails(pending, 'cancelled');
+  await secondCall;
+  external.abort(); await rejected;
+  assert.equal(calls, 2); assert.equal(signal.aborted, true);
+  assert.equal(getEventListeners(external.signal, 'abort').length, 0);
 });
 
 test('RPC application errors and wrong network never become successful prices or retries', async () => {
