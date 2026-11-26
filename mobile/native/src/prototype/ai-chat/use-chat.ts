@@ -7,8 +7,10 @@ import { API_URL } from '../../services/api';
 import { readSessionSnapshot, getSessionRevision, invalidateToken, removeToken, writeToken, subscribeSession } from '../../services/session-store';
 import { decodeAuth, decodeUser, workbenchRequest, WorkbenchError } from '../api-workbench/core';
 import { ChatError, decodeAiStatus, streamChat, fitChatRequestHistory, type AppToolContext } from './stream';
-import { CAPABILITY_GUIDANCE, validateAppCommand, type AppCommand, type AppNavigationAction } from '../app-assistant/core';
+import { CAPABILITY_GUIDANCE, isRetiredModuleId, validateAppCommand, type AppCommand, type AppNavigationAction, type AppResultSource } from '../app-assistant/core';
 import { executeAppCommand, appResultContext } from '../app-assistant/executor';
+import { isAppRecoveryError, mergeAppActions, mergeAppSources, splitSourceReferences, withSourceReferences } from '../app-assistant/presentation';
+import { clearCompanyResults } from '../company-research/handoff';
 import { buildContext, finishStatus, prepareRetry, type ChatMessage, type Conversation, type ChatPlugin } from './state-model';
 import { chatPluginSnapshot, createHistoryWriter, decodeHistory, decodeHistoryPage, restoreHistory } from './history';
 import { createAiConsentGate, hasAiConsent, revokeAiConsent, subscribeAiConsent } from './consent';
@@ -19,10 +21,12 @@ import { getBank } from '../banking/catalog';
 import { decodeBankWallet } from '../banking/client';
 import { appendLocalFinanceTurn, financialAiTitle, isFinancialAiConversation, localFinanceHelp, type LocalFinanceTurn } from '../finance-agent/conversation';
 import { FINANCIAL_AI_GUIDANCE, respondToFinanceText } from '../finance-agent/intent';
+import { canContinueRecommendation, completedRecommendationModule, decodeRecommendation, decodeRecommendationPage, decodeSelection, isRetiredRecommendationId, mergeRecommendations, recommendationTurnKey, type PendingRecommendation, type Recommendation, type RecommendationMap, type RecommendationSelection } from '../recommendations/core';
+import { readPendingRecommendation, savePendingRecommendation } from '../recommendations/pending';
 
-type ActiveRequest = { id: string; conversationId: string; assistantId: string; controller: AbortController; generation: number; automaticInvocationId?: string; appToolAttempted?: boolean };
-type ConsentRequest = { conversation: Conversation; messages: ChatMessage[]; invocationIds: string[]; clearDraft: boolean; appResume?: AppResume };
-type AppResume = { messageId: string; token: string; conversationId: string; messages: ChatMessage[]; context: AppToolContext[]; text: string; actions: AppNavigationAction[] };
+type ActiveRequest = { id: string; conversationId: string; assistantId: string; controller: AbortController; generation: number; automaticInvocationId?: string; appToolAttempted?: boolean; appPhase?: 'reading' | 'analyzing'; timedOut?: boolean };
+type ConsentRequest = { conversation: Conversation; messages: ChatMessage[]; invocationIds: string[]; clearDraft: boolean; appResume?: AppResume; recommendationHandoff?: boolean };
+type AppResume = { messageId: string; token: string; conversationId: string; messages: ChatMessage[]; context: AppToolContext[]; text: string; actions: AppNavigationAction[]; sources: AppResultSource[] };
 const guidanceFor = (prompt: string) => {
   const full = `${FINANCIAL_AI_GUIDANCE}\n\n${CAPABILITY_GUIDANCE}`;
   return Array.from(`${full}\n\n${prompt}`).length <= 12000 ? full : FINANCIAL_AI_GUIDANCE;
@@ -31,7 +35,7 @@ type ToolResumeTarget = { conversationId: string; messageId: string; invocationI
 const errorCode = (error: unknown) => error instanceof ChatError || error instanceof WorkbenchError ? error.code
   : error instanceof Error && ['EMPTY_MESSAGE', 'MESSAGE_TOO_LONG', 'FINANCE_MESSAGE_TOO_LONG', 'LOCAL_FINANCE_PRIVATE'].includes(error.message) ? error.message : 'REQUEST_FAILED';
 
-export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
+export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh', recommendationsVisible = visible) {
   const [session, setSession] = useState<AuthResponse | null>(null);
   const sessionRef = useRef<AuthResponse | null>(null);
   const [statusSnapshot, setStatusSnapshot] = useState(initialAiStatus);
@@ -48,6 +52,7 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
   const [consentGate] = useState(() => createAiConsentGate<ConsentRequest>());
   const [messageError, setMessageError] = useState('');
   const [appActions, setAppActions] = useState<Record<string, AppNavigationAction[]>>({});
+  const [appSources, setAppSources] = useState<Record<string, AppResultSource[]>>({});
   const [appResumeIds, setAppResumeIds] = useState<string[]>([]);
   const appContinuations = useRef(new Map<string, AppResume>());
   const [toolResumeTarget, setToolResumeTarget] = useState<ToolResumeTarget | null>(null);
@@ -91,6 +96,35 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
   const continuedInvocations = useRef(new Set<string>());
   const authLock = useRef(false);
   const pendingAuth = useRef<{ version: number; result: AuthResponse } | null>(null);
+  const [recommendations, setRecommendations] = useState<RecommendationMap>({});
+  const [recommendationCoverage, setRecommendationCoverage] = useState<Record<string, string[]>>({});
+  const recommendationsRef = useRef<RecommendationMap>({});
+  const [recommendationError, setRecommendationError] = useState<{ recordId: string; code: string } | null>(null);
+  const [recommendationBusy, setRecommendationBusy] = useState<{ recordId: string; candidateId: string } | null>(null);
+  const [recommendationCursor, setRecommendationCursor] = useState<string | null>(null);
+  const [recommendationHistoryError, setRecommendationHistoryError] = useState(false);
+  const [pendingRecommendation, setPendingRecommendation] = useState<PendingRecommendation | null>(null);
+  const pendingRecommendationRef = useRef<PendingRecommendation | null>(null);
+  const recommendationRequest = useRef<AbortController | null>(null);
+  const recommendationLoad = useRef<AbortController | null>(null);
+  const recommendationSelection = useRef<AbortController | null>(null);
+  const recommendationAttempts = useRef(new Map<string, string>());
+  const recommendationDrafts = useRef(new Map<string, string>());
+  const recommendationEpoch = useRef(0);
+  const rememberRecommendations = (values: Recommendation[]) => {
+    recommendationsRef.current = mergeRecommendations(recommendationsRef.current, values);
+    setRecommendations(recommendationsRef.current);
+  };
+  const rememberPendingRecommendation = (value: PendingRecommendation | null) => {
+    pendingRecommendationRef.current = value; setPendingRecommendation(value);
+  };
+  const stopRecommendations = () => {
+    recommendationEpoch.current++;
+    recommendationRequest.current?.abort(); recommendationRequest.current = null;
+    recommendationLoad.current?.abort(); recommendationLoad.current = null;
+    recommendationSelection.current?.abort(); recommendationSelection.current = null;
+    if (mounted.current) setRecommendationBusy(null);
+  };
 
   const updateItems = (update: (current: Conversation[]) => Conversation[]) => {
     list.current = update(list.current);
@@ -111,7 +145,12 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
     if (capability !== 'cloud') return false;
     try {
       const writer = writerFor(account);
-      if (retry) await writer.retry(conversation); else await writer.save(conversation);
+      const durable = { ...conversation, messages: conversation.messages.map(message => {
+        const saved = appContinuations.current.get(message.id);
+        return saved?.token === account.token && message.content.trim() && saved.sources.length && !splitSourceReferences(message.content).sources.length
+          ? { ...message, content: withSourceReferences(message.content, saved.sources, locale) } : message;
+      }) };
+      if (retry) await writer.retry(durable); else await writer.save(durable);
       if (mounted.current && sessionRef.current?.token === account.token) setHistoryError('');
       return true;
     } catch (error) {
@@ -160,13 +199,17 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
     }
     finally { if (mounted.current && epoch === historyEpoch.current) setHistoryBusy(false); }
   };
-  const select = (id: string | null) => { selectionRevision.current++; activeIdRef.current = id; setActiveId(id); };
+  const select = (id: string | null) => {
+    if (activeIdRef.current !== id) { stopRecommendations(); setRecommendationCursor(null); setRecommendationHistoryError(false); }
+    selectionRevision.current++; activeIdRef.current = id; setActiveId(id);
+  };
   const updateAnswer = (request: ActiveRequest, update: (message: ChatMessage) => ChatMessage) => {
     updateItems(current => current.map(conversation => conversation.id !== request.conversationId ? conversation : {
       ...conversation, messages: conversation.messages.map(message => message.id === request.assistantId ? update(message) : message),
     }));
   };
   const stop = () => {
+    stopRecommendations();
     if (continuation.current) {
       const { conversationId, messageId, invocationId } = continuation.current;
       if (mounted.current) setToolResumeTarget({ conversationId, messageId, invocationId });
@@ -195,9 +238,11 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
     return generation.current;
   };
   const clearPrivateState = () => {
+    recommendationsRef.current = {}; setRecommendations({}); setRecommendationCoverage({}); recommendationAttempts.current.clear(); recommendationDrafts.current.clear();
+    rememberPendingRecommendation(null); setRecommendationError(null); setRecommendationCursor(null); setRecommendationHistoryError(false);
     setToolResumeTarget(null);
     continuedInvocations.current.clear();
-    appContinuations.current.clear(); setAppActions({}); setAppResumeIds([]);
+    appContinuations.current.clear(); setAppActions({}); setAppSources({}); setAppResumeIds([]); clearCompanyResults();
     historyEpoch.current++; hydrated.current.clear(); historyOwner.current = ''; setHistoryCursor(null); setHistoryError(''); setHistoryBusy(false);
     historyReady.current = false; setHistoryUnavailable(false);
     updateItems(() => []); select(null); setDraft(''); setMessageError(''); setPlugin(null);
@@ -268,7 +313,7 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
     // Market pages can be visible while this hook's chat surface is hidden.
     // Their transfers still stop when the app leaves the foreground.
     const subscription = AppState.addEventListener('change', state => {
-      if (state !== 'active') { researchRequest.current?.abort(); inflight.current?.controller.abort(); }
+      if (state !== 'active') { researchRequest.current?.abort(); inflight.current?.controller.abort(); stopRecommendations(); }
     });
     return () => subscription.remove();
   }, []);
@@ -350,7 +395,63 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
   const rememberAppActions = (messageId: string, actions: AppNavigationAction[], previousId?: string) => {
     setAppActions(value => Object.fromEntries([...Object.entries(value).filter(([id]) => id !== messageId && id !== previousId), [messageId, actions]].slice(-100)));
   };
-  const start = (conversation: Conversation, baseMessages: ChatMessage[], invocationIds: string[] = [], clearDraft = false, continuationKey?: string, appResume?: AppResume) => {
+  const rememberAppSources = (messageId: string, sources: AppResultSource[], previousId?: string) => {
+    setAppSources(value => Object.fromEntries([...Object.entries(value).filter(([id]) => id !== messageId && id !== previousId), [messageId, sources]].slice(-100)));
+  };
+  const loadRecommendations = async (more = false) => {
+    const account = sessionRef.current, id = activeIdRef.current;
+    if (!account || !id || !recommendationsVisible || AppState.currentState !== 'active' || status?.recommendations_version !== 1
+      || inflight.current || historyCapabilities.current.get(account.token) !== 'cloud' || list.current.find(item => item.id === id)?.localOnly) return;
+    recommendationLoad.current?.abort();
+    const controller = new AbortController(), epoch = recommendationEpoch.current;
+    recommendationLoad.current = controller;
+    const current = () => mounted.current && !controller.signal.aborted && epoch === recommendationEpoch.current
+      && activeIdRef.current === id && sessionRef.current?.token === account.token && AppState.currentState === 'active';
+    try {
+      const page = await workbenchRequest({ baseUrl: API_URL, path: `/v1/ai/recommendations?conversation_id=${id}&limit=20${more && recommendationCursor ? `&cursor=${encodeURIComponent(recommendationCursor)}` : ''}`,
+        token: account.token, signal: controller.signal, timeoutMs: 5000, decode: decodeRecommendationPage, transport: expoFetch });
+      if (page.items.some(item => item.conversation_id !== id)) throw new WorkbenchError('INVALID_RESPONSE');
+      if (!current()) return;
+      rememberRecommendations(page.items); setRecommendationCursor(page.next_cursor); setRecommendationHistoryError(false);
+    } catch { if (current()) setRecommendationHistoryError(true); }
+    finally { if (recommendationLoad.current === controller) recommendationLoad.current = null; }
+  };
+  const createRecommendations = (account: AuthResponse, conversation: Conversation, source: ChatMessage) => {
+    if (!recommendationsVisible || status?.recommendations_version !== 1 || !hasAiConsent(account.token) || historyCapabilities.current.get(account.token) !== 'cloud'
+      || AppState.currentState !== 'active' || conversation.localOnly || conversation.messages.some(message => message.localFinance || message.financeResult)) return;
+    const key = `${conversation.id}:${source.id}`;
+    if (recommendationAttempts.current.has(key) || Object.values(recommendationsRef.current).some(item => item.conversation_id === conversation.id && item.source_message_id === source.id)) return;
+    const requestId = randomUUID();
+    recommendationAttempts.current.set(key, requestId);
+    while (recommendationAttempts.current.size > 100) recommendationAttempts.current.delete(recommendationAttempts.current.keys().next().value!);
+    recommendationRequest.current?.abort();
+    const controller = new AbortController(), epoch = recommendationEpoch.current;
+    recommendationRequest.current = controller;
+    void workbenchRequest({ baseUrl: API_URL, path: '/v1/ai/recommendations', token: account.token, method: 'POST',
+      body: { conversation_id: conversation.id, source_message_id: source.id, request_id: requestId, locale }, signal: controller.signal,
+      timeoutMs: 5000, decode: decodeRecommendation, transport: expoFetch }).then(result => {
+      if (result.conversation_id !== conversation.id || result.source_message_id !== source.id) return;
+      if (!mounted.current || controller.signal.aborted || epoch !== recommendationEpoch.current || sessionRef.current?.token !== account.token
+        || activeIdRef.current !== conversation.id || AppState.currentState !== 'active' || !hasAiConsent(account.token)
+        || list.current.find(item => item.id === conversation.id)?.messages.find(message => message.id === source.id)?.content !== source.content) return;
+      rememberRecommendations([result]);
+    }).catch(() => { /* Low priority discovery never changes the answer or its retry state. */ })
+      .finally(() => { if (recommendationRequest.current === controller) recommendationRequest.current = null; });
+  };
+  const restoreRecommendations = useEffectEvent(() => { if (!recommendationsVisible || status?.recommendations_version !== 1) stopRecommendations(); else void loadRecommendations(); });
+  useEffect(() => {
+    // The feature version may arrive after history hydration. Restoring cards never runs a task.
+    restoreRecommendations();
+  }, [activeId, recommendationsVisible, status?.recommendations_version, historyBusy, phase]);
+  useEffect(() => {
+    if (!session) return;
+    let cancelled = false;
+    void readPendingRecommendation(session.user.id).then(value => {
+      if (!cancelled && mounted.current && sessionRef.current?.token === session.token && !pendingRecommendationRef.current) rememberPendingRecommendation(value);
+    }).catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [session]);
+  const start = (conversation: Conversation, baseMessages: ChatMessage[], invocationIds: string[] = [], clearDraft = false, continuationKey?: string, appResume?: AppResume, recommendationHandoff = false) => {
     if (conversation.localOnly || baseMessages.some(message => message.localFinance || message.financeResult)) {
       setMessageError('LOCAL_FINANCE_PRIVATE'); return false;
     }
@@ -365,24 +466,28 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
       context = buildContext(baseMessages.slice(0, lastUser + 1), !conversation.plugin ? guidanceFor(baseMessages[lastUser]?.content ?? '') : '');
     }
     catch (error) { setMessageError(errorCode(error)); return false; }
-    if (!consentGate.request(authenticated.token, generation.current, { conversation, messages: baseMessages, invocationIds, clearDraft, ...(appResume ? { appResume } : {}) })) {
+    if (!consentGate.request(authenticated.token, generation.current, { conversation, messages: baseMessages, invocationIds, clearDraft, ...(appResume ? { appResume } : {}), recommendationHandoff })) {
       setAiConsentOpen(true);
       return false;
     }
     const request: ActiveRequest = { id: randomUUID(), conversationId: conversation.id, assistantId: randomUUID(), controller: new AbortController(), generation: generation.current };
     if (writers.current.get(authenticated.token)?.hasPending(conversation.id)) { setHistoryError('HISTORY_SAVE_PENDING'); return false; }
     const selectedPlugin = conversation.plugin;
-    const appEnabled = !selectedPlugin && !think && status.app_tools_version === 1;
+    const requestThinking = !appResume && !selectedPlugin && !recommendationHandoff && think;
+    const appEnabled = !selectedPlugin && !requestThinking && status.app_tools_version === 1;
     const companyEnabled = appEnabled && status.company_research_version === 1;
+    const filingEnabled = appEnabled && status.filing_research_version === 1;
+    if (appResume && appResume.context.some(item => item.name === 'company_filings' || item.name === 'company_filing') && !filingEnabled) { setMessageError('APP_RESULT_RELOAD'); return false; }
     if (appResume && appResume.context.some(item => item.name === 'company_search' || item.name === 'company_research') && !companyEnabled) { setMessageError('APP_RESULT_RELOAD'); return false; }
     if (appResume && (!appEnabled || appResume.token !== authenticated.token || appResume.conversationId !== conversation.id)) { setMessageError('APP_RESULT_RELOAD'); return false; }
-    const answer: ChatMessage = { id: request.assistantId, role: 'assistant', content: appResume?.text ?? '', status: 'pending', model, thinking: selectedPlugin ? false : think, contextLimited: context.limited, toolInvocationIds: invocationIds };
+    const answer: ChatMessage = { id: request.assistantId, role: 'assistant', content: appResume?.text ?? '', status: 'pending', model, thinking: requestThinking, contextLimited: context.limited, toolInvocationIds: invocationIds };
     inflight.current = request;
     if (appResume) {
       request.appToolAttempted = true;
       appContinuations.current.delete(appResume.messageId);
       rememberAppResume(answer.id, { ...appResume, messageId: answer.id });
       rememberAppActions(answer.id, appResume.actions, appResume.messageId);
+      rememberAppSources(answer.id, appResume.sources, appResume.messageId);
     }
     const next = { ...conversation, messages: [...baseMessages, answer] };
     updateItems(current => current.some(item => item.id === next.id) ? current.map(item => item.id === next.id ? next : item) : [next, ...current]);
@@ -395,24 +500,31 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
         return;
       }
       if (!current()) return;
+      // Both requests start only after the user turn is durable. Discovery has its own
+      // cancellation and budget, so a slow card cannot delay the streaming answer.
+      const source = baseMessages.findLast(message => message.role === 'user');
+      if (source && !invocationIds.length && !continuationKey && !appResume && !recommendationHandoff) createRecommendations(authenticated, next, source);
       if (continuationKey) { continuedInvocations.current.add(continuationKey); setToolResumeTarget(null); }
       const appContext: AppToolContext[] = appResume ? [...appResume.context] : [];
       const seen = new Set(appContext.map(item => JSON.stringify({ name: item.name, arguments: item.arguments })));
       let publicText = appResume?.text ?? '';
       let actions = appResume?.actions ?? [];
+      let sources = appResume?.sources ?? [];
       let finalOnly = Boolean(appResume);
       const saveAppResume = () => {
         if (!appContext.length || !current()) return;
-        rememberAppResume(answer.id, { messageId: answer.id, token: authenticated.token, conversationId: conversation.id, messages: baseMessages, context: [...appContext], text: publicText, actions: [...actions] });
+        rememberAppResume(answer.id, { messageId: answer.id, token: authenticated.token, conversationId: conversation.id, messages: baseMessages, context: [...appContext], text: publicText, actions: [...actions], sources: [...sources] });
       };
-      const timer = setTimeout(() => request.controller.abort(), 190000);
+      const timer = setTimeout(() => { request.timedOut = true; request.controller.abort(); }, 190000);
       try {
         for (let turn = 0; turn < 4; turn++) {
           if (!current()) return;
           let appCall: AppCommand | null = null;
+          let receivedText = '';
+          if (appContext.length) { request.appPhase = 'analyzing'; setPhase('thinking'); }
           const outgoing = fitChatRequestHistory({
-            model, thinking: selectedPlugin ? false : think, messages: context.messages,
-            ...(appEnabled ? { app_tools_version: 1 as const, ...(companyEnabled ? { company_research_version: 1 as const } : {}), app_context: appContext, ...(finalOnly ? { app_final_only: true } : {}) } : {}),
+            model, thinking: requestThinking, messages: context.messages,
+            ...(appEnabled ? { app_tools_version: 1 as const, ...(companyEnabled ? { company_research_version: 1 as const } : {}), ...(filingEnabled ? { filing_research_version: 1 as const } : {}), app_context: appContext, ...(finalOnly ? { app_final_only: true } : {}) } : {}),
             ...(selectedPlugin ? { plugin_connection_id: selectedPlugin.id, tool_invocation_ids: invocationIds, ...(status.automatic_readonly_tools === true ? { automatic_readonly_tools: true } : {}) } : {}),
           });
           if (outgoing.messages.length < context.messages.length) {
@@ -423,9 +535,15 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
           onEvent: event => {
             if (!current()) return;
             if (event.type === 'status') setPhase(event.phase);
-            if (event.type === 'delta') { setPhase('responding'); updateAnswer(request, message => ({ ...message, content: message.content + event.text, status: 'streaming' })); }
+            if (event.type === 'delta') {
+              receivedText += event.text;
+              setPhase('responding');
+              updateAnswer(request, message => ({ ...message, content: receivedText, status: 'streaming', errorCode: undefined }));
+            }
             if (event.type === 'app_tool') {
               if (!appEnabled || appCall || finalOnly || appContext.length >= 3) throw new ChatError('INVALID_RESPONSE');
+              if ((event.name === 'company_filings' || event.name === 'company_filing') && !filingEnabled) throw new ChatError('INVALID_RESPONSE');
+              if ((event.name === 'company_search' || event.name === 'company_research') && !companyEnabled) throw new ChatError('INVALID_RESPONSE');
               request.appToolAttempted = true;
               appCall = validateAppCommand({ name: event.name, arguments: event.arguments });
             }
@@ -434,7 +552,12 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
               if (event.automatic === true && status.automatic_readonly_tools === true) request.automaticInvocationId = event.invocation_id;
               updateAnswer(request, message => ({ ...message, toolProposalId: event.invocation_id }));
             }
-            if (event.type === 'done' && !appCall) updateAnswer(request, message => ({ ...message, status: event.finish_reason === 'tool_calls' && message.toolProposalId ? 'tool' : finishStatus(event.finish_reason, message.content), finishReason: event.finish_reason, usage: event.usage, ...(event.finish_reason === 'stop' ? { errorCode: undefined } : {}) }));
+            if (event.type === 'done' && !appCall) {
+              request.appPhase = undefined;
+              updateAnswer(request, message => ({ ...message, content: event.finish_reason === 'stop' && receivedText.trim() && sources.length ? withSourceReferences(receivedText, sources, locale) : receivedText || publicText,
+                status: event.finish_reason === 'tool_calls' && message.toolProposalId ? 'tool' : finishStatus(event.finish_reason, receivedText),
+                finishReason: event.finish_reason, usage: event.usage, ...(event.finish_reason === 'stop' && receivedText.trim() ? { errorCode: undefined } : {}) }));
+            }
           } });
           if (!current()) return;
           if (!appCall) {
@@ -453,19 +576,31 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
             finalOnly = true;
           } else {
             seen.add(signature);
+            request.appPhase = 'reading'; setPhase('thinking');
             result = await executeAppCommand(command, locale, { signal: request.controller.signal, transport: expoFetch });
           }
           if (!current()) return;
+          const coveredModule = completedRecommendationModule(command, result);
+          if (source && coveredModule) {
+            const key = recommendationTurnKey(conversation.id, source.id);
+            setRecommendationCoverage(previous => Object.fromEntries([...Object.entries(previous).filter(([id]) => id !== key), [key, [...new Set([...(previous[key] ?? []), coveredModule])]]].slice(-100)));
+          }
           const encoded = appResultContext(result);
           if (appContext.reduce((total, item) => total + Array.from(item.result).length, 0) + Array.from(encoded).length > 24000) throw new ChatError('RESPONSE_TOO_LARGE');
           appContext.push({ ...command, result: encoded });
-          publicText += `${publicText ? '\n\n' : ''}${result.text}`;
-          actions = [...actions, ...result.actions].slice(-12);
+          publicText = [...new Set([publicText, result.text].filter(Boolean))].join('\n\n');
+          actions = mergeAppActions(actions, result.actions);
+          sources = mergeAppSources(sources, result.sources ?? []);
           rememberAppActions(answer.id, actions);
-          updateAnswer(request, message => ({ ...message, content: `${publicText}\n\n`, status: 'incomplete', errorCode: 'APP_EXPLANATION_FAILED' }));
+          rememberAppSources(answer.id, sources);
+          request.appPhase = 'analyzing'; setPhase('thinking');
+          updateAnswer(request, message => ({ ...message, content: publicText, status: 'pending', errorCode: undefined }));
           saveAppResume();
           const snapshot = list.current.find(item => item.id === conversation.id);
-          if (!snapshot || !await persist(authenticated, snapshot)) {
+          // Persist a recoverable checkpoint without presenting a failure in the live UI.
+          const checkpoint = snapshot && { ...snapshot, messages: snapshot.messages.map(message => message.id === answer.id
+            ? { ...message, status: 'incomplete' as const, errorCode: 'APP_QUERY_INTERRUPTED' } : message) };
+          if (!checkpoint || !await persist(authenticated, checkpoint)) {
             if (current()) updateAnswer(request, message => ({ ...message, status: 'error', errorCode: 'HISTORY_SAVE_FAILED' }));
             return;
           }
@@ -480,7 +615,12 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
         await removeToken(authenticated.token).catch(() => { if (isCurrent(version)) setAuthError('STORAGE_ERROR'); });
         return;
       }
-      const code = request.appToolAttempted && error instanceof ChatError && error.code === 'REQUEST_TOO_LARGE' ? 'APP_CONTEXT_TOO_LARGE' : request.appToolAttempted ? appContinuations.current.has(answer.id) ? 'APP_EXPLANATION_FAILED' : 'APP_QUERY_INTERRUPTED' : request.controller.signal.aborted ? 'CANCELLED' : errorCode(error);
+      const originalCode = error instanceof ChatError ? error.code : error instanceof Error ? error.message : 'REQUEST_FAILED';
+      const code = request.appToolAttempted && ['REQUEST_TOO_LARGE', 'RESPONSE_TOO_LARGE', 'APP_RESULT_TOO_LARGE'].includes(originalCode) ? 'APP_CONTEXT_TOO_LARGE'
+        : request.appToolAttempted && (request.timedOut || ['AI_TIMEOUT', 'REQUEST_TIMEOUT'].includes(originalCode)) ? appContinuations.current.has(answer.id) && request.appPhase !== 'reading' ? 'APP_ANALYSIS_TIMEOUT' : 'APP_QUERY_TIMEOUT'
+        : request.appToolAttempted && ['AI_RATE_LIMITED', 'AI_BUSY', 'RATE_LIMITED'].includes(originalCode) ? 'APP_ANALYSIS_BUSY'
+        : request.appToolAttempted ? appContinuations.current.has(answer.id) ? 'APP_EXPLANATION_FAILED' : 'APP_QUERY_INTERRUPTED'
+        : request.controller.signal.aborted ? request.timedOut ? 'REQUEST_TIMEOUT' : 'CANCELLED' : errorCode(error);
       updateAnswer(request, message => ({ ...message, status: code === 'CANCELLED' ? 'cancelled' : 'error', errorCode: code }));
     }).finally(async () => {
       const final = list.current.find(item => item.id === request.conversationId);
@@ -636,24 +776,37 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
     return start(conversation, saved.messages, [], false, undefined, saved);
   };
   const retry = () => {
+    if (inflight.current || authBusy || historyBusy || historyAction.current || historyError) return;
     const conversation = list.current.find(item => item.id === activeIdRef.current);
     if (conversation?.localOnly) return;
     const base = conversation ? prepareRetry(conversation) : null;
     if (conversation && base) {
       const last = conversation.messages.at(-1);
-      if (last?.errorCode === 'APP_CONTEXT_TOO_LARGE') { setMessageError('APP_CONTEXT_TOO_LARGE'); return; }
-      if (last && ['APP_EXPLANATION_FAILED', 'APP_QUERY_INTERRUPTED'].includes(last.errorCode ?? '') && !appContinuations.current.has(last.id)) { setMessageError('APP_RESULT_RELOAD'); return; }
-      if (last && appContinuations.current.has(last.id)) { resumeAppResult(last.id); return; }
+      if (last && (last.errorCode === 'APP_CONTEXT_TOO_LARGE' || isAppRecoveryError(last.errorCode) && !canResumeAppResult(last.id))) {
+        const question = base.findLast(message => message.role === 'user')?.content;
+        if (draftRef.current.trim() && draftRef.current !== question) { setMessageError('DRAFT_NOT_EMPTY'); return; }
+        if (question) { newConversation(); setDraft(question); }
+        return;
+      }
+      if (last && canResumeAppResult(last.id)) { resumeAppResult(last.id); return; }
       if (last?.bankCommand) recoverBankCommand(conversation, base, last);
       else start(conversation, base, last?.toolInvocationIds ?? []);
     }
+  };
+  const canResumeAppResult = (messageId: string) => {
+    const saved = appContinuations.current.get(messageId);
+    const message = list.current.find(item => item.id === activeIdRef.current)?.messages.find(item => item.id === messageId);
+    return Boolean(saved && saved.token === sessionRef.current?.token && saved.conversationId === activeIdRef.current
+      && status?.app_tools_version === 1 && message?.errorCode !== 'APP_CONTEXT_TOO_LARGE'
+      && !saved.context.some(item => ['company_search', 'company_research'].includes(item.name) && status.company_research_version !== 1)
+      && !saved.context.some(item => ['company_filings', 'company_filing'].includes(item.name) && status.filing_research_version !== 1));
   };
   const cancelAiSharing = () => { consentGate.cancel(); setAiConsentOpen(false); };
   const confirmAiSharing = () => {
     const pending = consentGate.approve(sessionRef.current?.token ?? '', generation.current);
     setAiConsentOpen(false);
     if (!pending || !mounted.current) return;
-    if (start(pending.conversation, pending.messages, pending.invocationIds, false, undefined, pending.appResume) && pending.clearDraft
+    if (start(pending.conversation, pending.messages, pending.invocationIds, false, undefined, pending.appResume, pending.recommendationHandoff) && pending.clearDraft
       && draft.trim() === pending.messages.at(-1)?.content) setDraft('');
   };
   const newConversation = () => { cancelAiSharing(); stop(); setToolResumeTarget(null); select(null); setDraft(''); setMessageError(''); setFinancialAi(false); };
@@ -754,7 +907,7 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
         writerFor(account).discard(id, detail.revision);
       } else writerFor(account).seed(id, detail.revision, true);
       hydrated.current.add(id);
-      updateItems(current => current.map(item => item.id === id ? restoreHistory(detail) : item));
+      updateItems(current => current.some(item => item.id === id) ? current.map(item => item.id === id ? restoreHistory(detail) : item) : [restoreHistory(detail), ...current]);
       setFinancialAi(isFinancialAiConversation(detail));
       setPlugin(detail.plugin ?? null); setHistoryError('');
     } catch (error) { if (isCurrent(version) && activeIdRef.current === id) setHistoryError(errorCode(error)); }
@@ -819,6 +972,90 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
     }
   };
 
+  const selectRecommendation = async (recordId: string, candidateId: string, continueExisting = false): Promise<RecommendationSelection | null> => {
+    if (isRetiredRecommendationId(candidateId)) return null;
+    const account = sessionRef.current;
+    const record = recommendationsRef.current[recordId], pending = pendingRecommendationRef.current;
+    if (record?.candidates.some(candidate => candidate.id === candidateId && candidate.kind === 'module' && isRetiredModuleId(candidate.module))) return null;
+    const sourceId = record?.conversation_id ?? (pending?.recordId === recordId && pending.candidateId === candidateId ? pending.sourceConversationId : null);
+    if (!account || !recommendationsVisible || AppState.currentState !== 'active' || status?.recommendations_version !== 1 || !sourceId
+      || (record && !record.candidates.some(candidate => candidate.id === candidateId))
+      || (activeIdRef.current !== sourceId && activeIdRef.current !== pending?.targetConversationId)
+      || inflight.current || continuation.current || recommendationSelection.current || historyAction.current || historyBusy || authBusy
+      || historyCapabilities.current.get(account.token) !== 'cloud') return null;
+    stopRecommendations();
+    const controller = new AbortController(), epoch = recommendationEpoch.current;
+    const selection = selectionRevision.current;
+    recommendationSelection.current = controller;
+    setRecommendationBusy({ recordId, candidateId }); setRecommendationError(null);
+    const recovery: PendingRecommendation = { recordId, candidateId, sourceConversationId: sourceId,
+      ...(pending?.recordId === recordId && pending.candidateId === candidateId && pending.targetConversationId ? { targetConversationId: pending.targetConversationId } : {}) };
+    rememberPendingRecommendation(recovery);
+    const current = () => mounted.current && !controller.signal.aborted && recommendationSelection.current === controller && epoch === recommendationEpoch.current
+      && selection === selectionRevision.current && sessionRef.current?.token === account.token && AppState.currentState === 'active';
+    try {
+      // Persist only the recovery identifiers before an action with an unknown outcome.
+      try { await savePendingRecommendation(account.user.id, recovery); } catch { throw new WorkbenchError('STORAGE_ERROR'); }
+      if (!current()) return null;
+      await writerFor(account).drain();
+      if (!current()) return null;
+      if (writerFor(account).hasPending(sourceId)) throw new WorkbenchError('HISTORY_SAVE_PENDING');
+      const result = await workbenchRequest({ baseUrl: API_URL, path: `/v1/ai/recommendations/${recordId}/select`, token: account.token,
+        method: 'POST', body: { candidate_id: candidateId }, signal: controller.signal, timeoutMs: 12000, decode: decodeSelection, transport: expoFetch });
+      if (result.candidate.id !== candidateId) throw new WorkbenchError('INVALID_RESPONSE');
+      if (result.candidate.kind === 'module' && isRetiredModuleId(result.candidate.module)) throw new WorkbenchError('RECOMMENDATION_STALE');
+      if (!current()) return null;
+      if (record) rememberRecommendations([{ ...record, candidates: record.candidates.map(candidate => candidate.id === candidateId ? result.candidate : candidate) }]);
+      if (result.conversation) {
+        const detail = result.conversation;
+        if (detail.id === sourceId || writerFor(account).hasPending(detail.id)) throw new WorkbenchError('HISTORY_SAVE_PENDING');
+        const destination = { ...recovery, targetConversationId: detail.id };
+        await savePendingRecommendation(account.user.id, destination);
+        if (!current()) return null;
+        rememberPendingRecommendation(destination);
+        writerFor(account).seed(detail.id, detail.revision, true);
+        const restored = restoreHistory(detail);
+        hydrated.current.add(detail.id);
+        updateItems(items => items.some(item => item.id === detail.id) ? items.map(item => item.id === detail.id ? restored : item) : [restored, ...items]);
+        recommendationSelection.current = null; setRecommendationBusy(null);
+        if (activeIdRef.current !== detail.id) {
+          if (activeIdRef.current === sourceId && draftRef.current) {
+            recommendationDrafts.current.set(sourceId, draftRef.current);
+            while (recommendationDrafts.current.size > 20) recommendationDrafts.current.delete(recommendationDrafts.current.keys().next().value!);
+          }
+          setDraft('');
+        }
+        cancelAiSharing(); select(detail.id); setPlugin(restored.plugin ?? null); setFinancialAi(false); setThink(false); setMessageError('');
+        // Only a known first creation or an explicit resume can continue an untouched user turn.
+        // Existing answers/proposals always remain intact, including an interrupted request.
+        if ((result.created || continueExisting) && canContinueRecommendation(restored)) start(restored, restored.messages, [], false, undefined, undefined, true);
+      } else if (result.kind === 'navigate') {
+        await savePendingRecommendation(account.user.id, null);
+        if (!current()) return null;
+        rememberPendingRecommendation(null);
+      }
+      return result;
+    } catch (error) {
+      if (current()) setRecommendationError({ recordId, code: errorCode(error) });
+      return null;
+    } finally {
+      if (recommendationSelection.current === controller) { recommendationSelection.current = null; if (mounted.current) setRecommendationBusy(null); }
+    }
+  };
+  const recommendationQuestion = (recordId: string) => {
+    const record = recommendationsRef.current[recordId];
+    return record ? list.current.find(item => item.id === record.conversation_id)?.messages.find(message => message.id === record.source_message_id)?.content ?? '' : '';
+  };
+  const openRecommendationSource = async () => {
+    const pending = pendingRecommendationRef.current, account = sessionRef.current;
+    if (!pending || !account) return;
+    await openConversation(pending.sourceConversationId);
+    const saved = recommendationDrafts.current.get(pending.sourceConversationId);
+    if (saved && sessionRef.current?.token === account.token && activeIdRef.current === pending.sourceConversationId && !draftRef.current) {
+      setDraft(saved); recommendationDrafts.current.delete(pending.sourceConversationId);
+    }
+  };
+
   return {
     session, status, statusError, statusPhase, statusBusy, reconnect: statusMonitor.refresh,
     authBusy, authOpen, authError, authenticate, logout, closeAuth, restore,
@@ -829,8 +1066,13 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh') {
     draft, setDraft, model, setModel, think, setThink, phase, busy: phase !== 'idle', messageError, toolResumeTarget,
     send, stop, retry, newConversation, openConversation,
     addLocalFinance: (turn: LocalFinanceTurn) => addLocalFinance(turn), privacyEpoch,
-    financialAi, newFinancialAi, prepareResearchDraft, researchBusy, appActions, appResumeIds, resumeAppResult, canResumeAppResult: (messageId: string) => appContinuations.current.has(messageId) && list.current.find(item => item.id === activeIdRef.current)?.messages.find(item => item.id === messageId)?.errorCode !== 'APP_CONTEXT_TOO_LARGE',
+    financialAi, newFinancialAi, prepareResearchDraft, researchBusy, appActions, appSources, appPhase: inflight.current?.appPhase, appResumeIds, resumeAppResult, canResumeAppResult,
     plugin, selectPlugin, resumeTool,
+    recommendations: status?.recommendations_version === 1 ? recommendations : {}, recommendationCoverage, recommendationBusy, recommendationError,
+    recommendationCursor: status?.recommendations_version === 1 ? recommendationCursor : null, recommendationHistoryError: status?.recommendations_version === 1 && recommendationHistoryError, loadRecommendations,
+    pendingRecommendation: status?.recommendations_version === 1 ? pendingRecommendation : null, selectRecommendation, recommendationQuestion,
+    canContinueRecommendation: canContinueRecommendation(items.find(item => item.id === pendingRecommendation?.targetConversationId)),
+    openRecommendationSource: () => { void openRecommendationSource(); },
     aiConsentOpen, confirmAiSharing, cancelAiSharing,
   };
 }

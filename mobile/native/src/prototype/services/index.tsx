@@ -21,7 +21,6 @@ export function ServicePage({
     | "wallet"
     | "keys"
     | "finance"
-    | "installments"
     | "insurance";
 }) {
   switch (page) {
@@ -33,8 +32,6 @@ export function ServicePage({
       return <KeysPage />;
     case "finance":
       return <WealthCenterPage onOpenDataService={onOpenDataService} />;
-    case "installments":
-      return <FinancialCatalogPage key={page} category={page} onOpenDataService={onOpenDataService} />;
     case "insurance":
       return <InsuranceDashboard initialEntry={insuranceEntry} />;
   }

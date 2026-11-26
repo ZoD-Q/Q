@@ -10,12 +10,15 @@ const resolver = registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 const app = await import('./core.ts');
+const appCatalog = await import('./catalog.ts');
+const appPresentation = await import('./presentation.ts');
 const insurance = await import('../insurance/catalog.ts');
 const market = await import('../market-data/core.ts');
 const messages = await import('../ai-chat/messages.ts');
 const stateModel = await import('../ai-chat/state-model.ts');
 const mascot = await import('../ai-chat/mascot-state.ts');
 const plugins = await import('../plugin-host/core.ts');
+const recommendations = await import('../recommendations/core.ts');
 test.after(() => resolver.deregister());
 
 const noop = () => {};
@@ -51,6 +54,7 @@ function component(path, exportName, imports, options = {}) {
   const text = (zh, en) => options.locale === 'en' ? en : zh;
   const notify = value => notices.push(value);
   const design = { ...Object.fromEntries(['Action', 'Choice', 'Divider', 'IconAction', 'Input', 'Page', 'Row', 'Sheet', 'Tabs', 'Tag', 'Type'].map(name => [name, name])),
+    useLayoutDimensions: () => ({ width: 393, height: 852, fontScale: 1, scale: 3 }),
     useDesign: () => ({ colors: {}, text, notify, locale: options.locale ?? 'zh', phone: true, notice: '' }) };
   const native = { ...Object.fromEntries(['KeyboardAvoidingView', 'Modal', 'Pressable', 'ScrollView', 'TextInput', 'View'].map(name => [name, name])),
     Keyboard: { addListener: () => ({ remove: noop }) }, AppState: { currentState: 'active', addEventListener: () => ({ remove: noop }) },
@@ -61,6 +65,7 @@ function component(path, exportName, imports, options = {}) {
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     'lucide-react-native': new Proxy({}, { get: (_, name) => String(name) }),
     './design': design, '../design': design,
+    './recommendations/core': recommendations, './recommendations/cards': { RecommendationCards: 'RecommendationCards' },
   };
   const module = { exports: {} };
   const source = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
@@ -91,6 +96,7 @@ function chatHarness(overrides = {}, options = {}) {
     './motion': { Reveal: 'Reveal', selectionFeedback: noop }, './app-assistant/core': app,
     './ai-chat/state-model': stateModel, './ai-chat/auth-sheet': { ChatAuthSheet: 'ChatAuthSheet' },
     './ai-chat/mascot-state': mascot, './ai-chat/q-companion': { QCompanion: 'QCompanion' },
+    './ai-chat/readable-answer': { ReadableAnswer: 'ReadableAnswer' }, './app-assistant/presentation': appPresentation,
     './ai-chat/messages': messages, './plugin-host/chat-proposal': { ChatProposal: 'ChatProposal' },
     './plugin-host/core': plugins, './banking/transfer-composer': { BankTransferComposer: 'BankTransferComposer' },
     './privacy': { openPrivacyPolicy: noop }, './finance-agent/panel': { FinanceTaskSheet: 'FinanceTaskSheet' },
@@ -123,10 +129,10 @@ test('saved result actions and explanation retry invoke their own callbacks with
     appActions: { a: [action] }, canResumeAppResult: id => id === 'a' });
   const tree = h.render(); assert.deepEqual(h.calls, []);
   tree.find(node => node.type === 'Action' && node.props.label === action.label).props.onPress();
-  tree.find(node => node.type === 'Action' && node.props.label === '继续解释已取得资料').props.onPress();
+  tree.find(node => node.type === 'Action' && node.props.label === '继续分析').props.onPress();
   assert.deepEqual(h.calls, [['open', action], ['resume', 'a']]);
   h.controller.busy = true;
-  assert.ok(h.render().filter(node => node.type === 'Action' && [action.label, '继续解释已取得资料'].includes(node.props.label)).every(node => node.props.disabled));
+  assert.ok(h.render().filter(node => node.type === 'Action' && [action.label, '继续分析'].includes(node.props.label)).every(node => node.props.disabled));
 });
 
 test('insurance entry applies actual query/group filters and only opens comparisons with at least two selected types', () => {
@@ -175,15 +181,26 @@ function shellHarness() {
     './motion': { Reveal: 'Reveal', selectionFeedback: noop }, 'expo-router': { router: { push: path => pushes.push(path) } },
     'expo-router/react-navigation': { useIsFocused: () => true }, './chat': { ChatPage: 'ChatPage', HistoryPage: 'HistoryPage' },
     './account-pages': { ProfilePage: 'ProfilePage' }, './services': { ServicePage: 'ServicePage' },
-    './video/video-create': { VideoCreate: 'VideoCreate' }, './video/creator-feed': { CreatorFeed: 'CreatorFeed' },
     './ai-chat/use-chat': { useChat(visible) { if (visible !== previousVisible) { controller.privacyEpoch++; previousVisible = visible; } return controller; } },
     './plugin-workbench/workbench': { PluginWorkbenchPage: 'PluginWorkbenchPage' }, './plugin-host/page': { PluginHostPage: 'PluginHostPage' },
     './plugin-host/core': plugins, './account/account-state': { useQAccount: () => ({ session: controller.session }) },
     './social': { useSocial: () => ({ unreadCount: 0 }) }, './market-data/page': { MarketDataPage: 'MarketDataPage' },
-    './app-assistant/core': app, '../services/session-store': { getSessionRevision: () => revision },
+    './app-assistant/core': app, './app-assistant/catalog': appCatalog, '../services/session-store': { getSessionRevision: () => revision },
   });
   return { ...h, controller, called, pushes, bumpRevision() { revision++; } };
 }
+
+test('old module links open chat with a retirement notice and stale actions stay on chat', () => {
+  for (const module of ['installments', 'video', 'creators']) {
+    const h = shellHarness();
+    const chat = h.render({ retiredEntry: module }).find(node => node.type === 'ChatPage');
+    assert.ok(chat);
+    assert.match(h.notices.at(-1), /已下线/);
+    chat.props.onOpenAppAction({ module, label: '打开旧功能' });
+    assert.ok(h.render().some(node => node.type === 'ChatPage'));
+    assert.deepEqual(h.pushes, []);
+  }
+});
 
 test('shell preserves validated task conditions across visibility changes and drops them across identity revisions', () => {
   const h = shellHarness();
@@ -215,4 +232,63 @@ test('shell routes validated market and social actions, rejecting malformed navi
   social.controller.busy = true;
   social.render().find(node => node.type === 'ChatPage').props.onOpenAppAction(app.createAppNavigationAction('social', 'zh'));
   assert.deepEqual(social.pushes, ['/social']);
+});
+
+test('recommendation navigation opens the selected provider and returns to the saved request without selecting another connection', async () => {
+  const h = shellHarness();
+  const candidate = { id: 'financial:ifind', title: 'iFinD', provider_id: 'ifind', connection_id: 'connection-a', bank_id: null };
+  h.controller.pendingRecommendation = { recordId: 'recommendation-a', candidateId: candidate.id, sourceConversationId: 'source-a' };
+  h.controller.selectRecommendation = async (recordId, candidateId) => { h.called.push([recordId, candidateId]); return { kind: 'authorize', candidate, conversation: null, created: false }; };
+  h.controller.openRecommendationSource = () => h.called.push('source');
+  h.controller.selectPlugin = value => h.called.push(['plugin', value.id]);
+  h.render().find(node => node.type === 'ChatPage').props.onSelectRecommendation('recommendation-a', candidate.id);
+  for (let index = 0; index < 20; index++) await Promise.resolve();
+  const host = h.render().find(node => node.type === 'PluginHostPage');
+  assert.deepEqual(host.props.recommendationTarget, candidate);
+  host.props.onSelect({ id: 'connection-a', financial_provider_id: 'ifind' });
+  assert.deepEqual(h.called, [['recommendation-a', candidate.id], 'source']);
+  assert.ok(h.render().some(node => node.type === 'ChatPage'));
+});
+
+test('module recommendation uses validated navigation and prefills supported filters without clearing the draft', async () => {
+  const h = shellHarness();
+  h.controller.selectRecommendation = async () => ({ kind: 'navigate', candidate: { module: 'insurance', title: 'Untrusted label' }, conversation: null, created: false });
+  h.controller.recommendationQuestion = () => '儿童医疗保障';
+  h.render().find(node => node.type === 'ChatPage').props.onSelectRecommendation('record', 'candidate');
+  for (let index = 0; index < 20; index++) await Promise.resolve();
+  const service = h.render().find(node => node.type === 'ServicePage');
+  assert.equal(service.props.insuranceEntry.query, '儿童医疗保障');
+  assert.equal(service.props.insuranceEntry.label, '打开保险');
+  assert.deepEqual(h.called, []); assert.equal(h.controller.draft, 'Keep draft');
+});
+
+test('a first Tavily connection returns to the recommended question using its research identity', async () => {
+  const h = shellHarness();
+  const candidate = { id: 'financial:tavily', title: 'Tavily', provider_id: 'tavily', connection_id: null, bank_id: null };
+  h.controller.pendingRecommendation = { recordId: 'record', candidateId: candidate.id, sourceConversationId: 'source' };
+  h.controller.selectRecommendation = async () => ({ kind: 'connect', candidate, conversation: null, created: false });
+  h.controller.openRecommendationSource = () => h.called.push('source');
+  h.controller.selectPlugin = value => h.called.push(['plugin', value.id]);
+  h.render().find(node => node.type === 'ChatPage').props.onSelectRecommendation('record', candidate.id);
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  const host = h.render().find(node => node.type === 'PluginHostPage');
+  assert.equal(host.props.recommendationTarget.connection_id, null);
+  host.props.onSelect({ id: 'new-connection', financial_provider_id: null, research_provider_id: 'tavily' });
+  assert.deepEqual(h.called, ['source']);
+  assert.ok(h.render().some(node => node.type === 'ChatPage'));
+});
+
+test('FRED cannot enter persisted chat through a stale recommendation callback', async () => {
+  const h = shellHarness();
+  const candidate = { id: 'financial:fred', title: 'FRED', provider_id: 'fred', connection_id: 'fred-connection', bank_id: null };
+  h.controller.pendingRecommendation = { recordId: 'record', candidateId: candidate.id, sourceConversationId: 'source' };
+  h.controller.selectRecommendation = async () => ({ kind: 'connect', candidate, conversation: null, created: false });
+  h.controller.openRecommendationSource = () => h.called.push('source');
+  h.controller.selectPlugin = value => h.called.push(['plugin', value.id]);
+  h.render().find(node => node.type === 'ChatPage').props.onSelectRecommendation('record', candidate.id);
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+  h.render().find(node => node.type === 'PluginHostPage').props.onSelect({ id: 'fred-connection', financial_provider_id: null, research_provider_id: 'fred' });
+  assert.deepEqual(h.called, []);
+  assert.match(h.notices.at(-1), /FRED 临时研究/);
+  assert.ok(h.render().some(node => node.type === 'PluginHostPage'));
 });

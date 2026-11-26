@@ -1,7 +1,8 @@
-import { createContext, use, useState, type ReactNode } from "react";
+import { createContext, use, useLayoutEffect, useRef, useState, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
 import Animated, { useReducedMotion } from "react-native-reanimated";
 import { selectionFeedback, usePressMotion } from "./motion";
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Pressable,
@@ -25,15 +26,12 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 export type PageId =
-  | "video"
-  | "creators"
   | "chat"
   | "history"
   | "plugins"
   | "market-data"
   | "data-service"
   | "plugin-workbench"
-  | "installments"
   | "insurance"
   | "finance"
   | "wallet"
@@ -55,6 +53,7 @@ export interface Colors {
   onAccent: string;
   green: string;
   greenBg: string;
+  // Red is reserved for error messages and invalid input, never ordinary actions.
   danger: string;
 }
 export const themes: Record<ThemeId, Colors> = {
@@ -66,9 +65,9 @@ export const themes: Record<ThemeId, Colors> = {
     line: "#E3E0D8",
     ink: "#282720",
     muted: "#6D6B63",
-    faint: "#8C8980",
-    accent: "#AD573D",
-    accentBg: "#F3E6DD",
+    faint: "#6D6B63",
+    accent: "#08738F",
+    accentBg: "#EAF6FA",
     onAccent: "#FFFFFF",
     green: "#566D4B",
     greenBg: "#EAF0E5",
@@ -82,8 +81,8 @@ export const themes: Record<ThemeId, Colors> = {
     line: "#E9EEF1",
     ink: "#202B33",
     muted: "#65737E",
-    faint: "#7C8892",
-    accent: "#087FA3",
+    faint: "#65737E",
+    accent: "#08789B",
     accentBg: "#EAF6FA",
     onAccent: "#FFFFFF",
     green: "#307968",
@@ -98,7 +97,7 @@ export const themes: Record<ThemeId, Colors> = {
     line: "#2E3A43",
     ink: "#EDF4F7",
     muted: "#A7B5BE",
-    faint: "#7F929F",
+    faint: "#8194A1",
     accent: "#72CBE5",
     accentBg: "#193944",
     onAccent: "#112B35",
@@ -126,6 +125,18 @@ type DesignState = {
   setProfileAvatar: (value: string) => void;
 };
 const Context = createContext<DesignState | null>(null);
+const subscribeHydration = () => () => {};
+const clientHydrated = () => true;
+const serverHydrated = () => false;
+const serverDimensions = { width: 0, height: 0, scale: 1, fontScale: 1 };
+
+/** Keep the first browser render identical to Expo's static HTML. */
+export function useLayoutDimensions() {
+  const dimensions = useWindowDimensions();
+  const hydrated = useSyncExternalStore(subscribeHydration, clientHydrated, serverHydrated);
+  return process.env.EXPO_OS === "web" && !hydrated ? serverDimensions : dimensions;
+}
+
 export function DesignProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<ThemeId>("light");
   const [locale, setLocale] = useState<LocaleId>("zh");
@@ -133,7 +144,7 @@ export function DesignProvider({ children }: { children: ReactNode }) {
   const [profileBio, setProfileBio] = useState("");
   const [profileAvatar, setProfileAvatar] = useState("orbit");
   const [notice, setNotice] = useState("");
-  const { width } = useWindowDimensions();
+  const { width } = useLayoutDimensions();
   return (
     <Context
       value={{
@@ -514,15 +525,18 @@ export function Page({
   description,
   action,
   children,
+  avoidKeyboard = false,
 }: {
   eyebrow?: string;
   title: string;
   description?: string;
   action?: ReactNode;
   children: ReactNode;
+  avoidKeyboard?: boolean;
 }) {
   const { phone } = useDesign();
-  return (
+  const insets = useSafeAreaInsets();
+  const body = (
     <ScrollView
       contentInsetAdjustmentBehavior="automatic"
       keyboardShouldPersistTaps="handled"
@@ -565,6 +579,15 @@ export function Page({
       {children}
     </ScrollView>
   );
+  return avoidKeyboard && process.env.EXPO_OS === "android" ? (
+    <KeyboardAvoidingView
+      style={{ flex: 1 }}
+      behavior="height"
+      keyboardVerticalOffset={insets.top + (phone ? 60 : 70)}
+    >
+      {body}
+    </KeyboardAvoidingView>
+  ) : body;
 }
 export function Row({
   title,
@@ -653,6 +676,9 @@ export function Sheet({
   wide = false,
   footer,
   automaticallyAdjustKeyboardInsets = true,
+  contentKey,
+  initialScrollOffset,
+  onContentScroll,
 }: {
   visible: boolean;
   title: string;
@@ -663,23 +689,45 @@ export function Sheet({
   wide?: boolean;
   footer?: ReactNode;
   automaticallyAdjustKeyboardInsets?: boolean;
+  contentKey?: string;
+  initialScrollOffset?: number;
+  onContentScroll?: (offset: number) => void;
 }) {
   const { colors, phone, text } = useDesign();
   const insets = useSafeAreaInsets();
   const reduced = useReducedMotion();
+  const contentScroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  useLayoutEffect(() => {
+    if (process.env.EXPO_OS === "web" && visible && initialScrollOffset !== undefined) {
+      contentScroll.current?.scrollTo({ y: initialScrollOffset, animated: false });
+    }
+  }, [contentKey, initialScrollOffset, visible]);
   return (
     <Modal
       transparent
       visible={visible}
+      supportedOrientations={['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']}
       animationType={
         reduced || process.env.EXPO_OS === "web" ? "none" : "slide"
       }
-      onRequestClose={onClose}
+      onRequestClose={() => {
+        if (process.env.EXPO_OS === "android" && Keyboard.isVisible()) {
+          Keyboard.dismiss();
+          return;
+        }
+        onClose();
+      }}
       onShow={onShow}
       onDismiss={onDismiss}
     >
       <KeyboardAvoidingView
-        behavior={process.env.EXPO_OS === "ios" ? "padding" : undefined}
+        behavior={
+          process.env.EXPO_OS === "ios"
+            ? "padding"
+            : process.env.EXPO_OS === "android"
+              ? "height"
+              : undefined
+        }
         style={{
           flex: 1,
           backgroundColor: "#15253128",
@@ -741,6 +789,11 @@ export function Sheet({
             />
           </View>
           <ScrollView
+            ref={contentScroll}
+            key={contentKey}
+            contentOffset={initialScrollOffset === undefined ? undefined : { x: 0, y: initialScrollOffset }}
+            onScroll={onContentScroll ? event => onContentScroll(event.nativeEvent.contentOffset.y) : undefined}
+            scrollEventThrottle={onContentScroll ? 16 : undefined}
             automaticallyAdjustKeyboardInsets={automaticallyAdjustKeyboardInsets}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{ padding: 24, paddingTop: 16, gap: 20 }}

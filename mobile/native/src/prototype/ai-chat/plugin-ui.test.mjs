@@ -14,6 +14,8 @@ const resolver = registerHooks({ resolve(specifier, context, next) {
 const core = await import('../plugin-host/core.ts');
 const workbench = await import('../api-workbench/core.ts');
 const appAssistant = await import('../app-assistant/core.ts');
+const appPresentation = await import('../app-assistant/presentation.ts');
+const recommendations = await import('../recommendations/core.ts');
 test.after(() => resolver.deregister());
 
 const noop = () => {};
@@ -26,7 +28,7 @@ const icons = Object.fromEntries(['ArrowUp', 'ArrowLeft', 'Check', 'ChevronDown'
 function component(path, imports) {
   const source = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   const module = { exports: {} };
-  const common = { react, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react-native': icons, './app-assistant/core': appAssistant };
+  const common = { react, 'react/jsx-runtime': { jsx, jsxs: jsx }, 'lucide-react-native': icons, './app-assistant/core': appAssistant, './recommendations/cards': { RecommendationCards: 'RecommendationCards' }, './recommendations/core': recommendations };
   runInNewContext(source, { module, exports: module.exports, process: { env: { EXPO_OS: 'ios' } }, require: name => {
     const provided = { ...common, ...imports };
     assert.ok(name in provided, `Unmocked component dependency: ${name}`);
@@ -59,9 +61,10 @@ test('selected-bank chat keeps model availability and its working refresh action
     },
     'react-native-safe-area-context': { useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }) },
     'react-native-reanimated': { useReducedMotion: () => false },
-    './design': design, './motion': { Reveal: 'Reveal', selectionFeedback: noop },
+    './design': { ...design, useLayoutDimensions: () => ({ width: 1024, height: 768, fontScale: 1, scale: 1 }) }, './motion': { Reveal: 'Reveal', selectionFeedback: noop },
     './ai-chat/state-model': stateModel, './ai-chat/auth-sheet': { ChatAuthSheet: 'ChatAuthSheet' },
     './ai-chat/mascot-state': mascotState, './ai-chat/q-companion': { QCompanion: 'QCompanion' },
+    './ai-chat/readable-answer': { ReadableAnswer: 'ReadableAnswer' }, './app-assistant/presentation': appPresentation,
     './ai-chat/messages': messages, './plugin-host/chat-proposal': { ChatProposal: 'ChatProposal' },
     './plugin-host/core': core, './banking/transfer-composer': { BankTransferComposer: 'BankTransferComposer' },
     './privacy': { openPrivacyPolicy: noop },

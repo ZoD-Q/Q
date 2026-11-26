@@ -1031,6 +1031,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
+        /** @description Version 1 (default) returns only the original six providers. Version 2 also returns Tavily and FRED. Older servers may ignore this parameter and return six. Newer servers optionally advertise Tavily access_modes and connection_access_mode while preserving the original auth_mode. Clients must gate personal-mode UI on those explicit capabilities. */
         get: operations["listFinancialProviders"];
         put?: never;
         post?: never;
@@ -1049,7 +1050,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Idempotently add a personal fixed provider connection. No business calls. Reconnect clears old credentials; authorization remains separate. */
+        /** @description Idempotently add or reconnect a fixed provider connection. Tavily optionally selects shared or personal access; omitted mode preserves any existing mode, including revoked connections, otherwise defaults to shared. Changing an active mode requires explicit disconnect first (409 PLUGIN_ACCESS_MODE_CONFLICT). No business calls. Reconnect invalidates earlier credentials and capabilities; authorization remains separate. */
         post: operations["connectFinancialProvider"];
         delete?: never;
         options?: never;
@@ -1066,7 +1067,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description iFinD and Jin10 only. Encrypts credentials bound to owner, connection, revision and endpoint; invalidates old proposals and verifies catalog. Returns saved connection even on verification failure, never secret. iFinD accepts exact Authorization value; Jin10 accepts raw MCP Token. No auto retry. Third-party 401 never becomes Q-session 401. Requires encryption configuration. */
+        /** @description iFinD, Jin10 and Tavily personal-mode connections only. Encrypts credentials bound to owner, connection, revision and endpoint; invalidates old proposals and verifies the tool catalog. Returns saved connection even on verification failure, never the secret. iFinD accepts the exact Authorization value; Jin10 accepts its raw MCP Token; Tavily personal accepts its raw API key and sends Bearer only to the fixed official MCP endpoint, without keyless mode. No automatic retry or anonymous fallback. Third-party 401 never becomes Q-session 401. Requires encryption configuration. */
         post: operations["setFinancialProviderCredential"];
         delete?: never;
         options?: never;
@@ -1299,6 +1300,487 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/payments/fx/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read FX evidence, freshness/hold and 24h/6h alert flags (current payment operator only) */
+        get: operations["getPaymentFxStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/fx/activations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Explicitly review an immutable valid FX anomaly candidate (current payment operator only) */
+        post: operations["activatePaymentFxCandidate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payment operations: get me */
+        get: operations["payment_operations_get_me"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payment operations: get orders */
+        get: operations["payment_operations_get_orders"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/orders/{payment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payment operations: get {payment_id} */
+        get: operations["payment_operations_get_orders_payment_id"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/orders/{payment_id}/refunds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Payment operations: post refunds */
+        post: operations["payment_operations_post_orders_payment_id_refunds"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/refunds/{refund_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payment operations: get {refund_id} */
+        get: operations["payment_operations_get_refunds_refund_id"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/refunds/{refund_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Payment operations: post approve */
+        post: operations["payment_operations_post_refunds_refund_id_approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/refunds/{refund_id}/unknown": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Payment operations: post unknown */
+        post: operations["payment_operations_post_refunds_refund_id_unknown"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/refunds/{refund_id}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read immutable attachment and rejection history */
+        get: operations["payment_operations_get_refund_evidence_history"];
+        put?: never;
+        /** Payment operations: post evidence */
+        post: operations["payment_operations_post_refunds_refund_id_evidence"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/refunds/{refund_id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Payment operations: post verify */
+        post: operations["payment_operations_post_refunds_refund_id_verify"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/refunds/{refund_id}/document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payment operations: get document */
+        get: operations["payment_operations_get_refunds_refund_id_document"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/settlements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payment operations: get settlements */
+        get: operations["payment_operations_get_settlements"];
+        put?: never;
+        /** Payment operations: post settlements */
+        post: operations["payment_operations_post_settlements"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/settlements/by-client-key/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payment operations: get {key} */
+        get: operations["payment_operations_get_settlements_by-client-key_key"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/settlements/{settlement_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payment operations: get {settlement_id} */
+        get: operations["payment_operations_get_settlements_settlement_id"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/settlements/{settlement_id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Payment operations: post verify */
+        post: operations["payment_operations_post_settlements_settlement_id_verify"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/settlements/{settlement_id}/document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payment operations: get document */
+        get: operations["payment_operations_get_settlements_settlement_id_document"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/market-data/news": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Reads durable public headline cache only; does not trigger upstream collection. See market-news.md for source scope, partial/stale/unavailable semantics and fencing. */
+        get: operations["publicNews"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Payment operations: get audit */
+        get: operations["payment_operations_get_audit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/refunds/{refund_id}/evidence-rejections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Checker requests corrected evidence without repeating the external refund */
+        post: operations["payment_operations_post_refund_evidence_rejections"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/settlements/{settlement_id}/rechecks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Recompute original immutable materials against current Q state, retaining every calculation */
+        post: operations["payment_operations_post_settlement_rechecks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/payments/operator/settlements/{settlement_id}/checks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read original differences and every immutable recalculation */
+        get: operations["payment_operations_get_settlement_checks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plugins/connections/{id}/fred/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Dedicated FRED temporary research. Live schemas and queries never enter tool snapshots, invocation results, app cache or chat history. Only owned current-revision FRED connections are accepted. All success and error responses use Cache-Control: no-store and Pragma: no-cache. No automatic retry. */
+        get: operations["listEphemeralFredTools"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/plugins/connections/{id}/fred/query": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Dedicated FRED temporary research. Live schemas and queries never enter tool snapshots, invocation results, app cache or chat history. Only owned current-revision FRED connections are accepted. All success and error responses use Cache-Control: no-store and Pragma: no-cache. No automatic retry. */
+        post: operations["queryEphemeralFred"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/research/filings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Public recent SEC filing catalog. Fixed official source only; supports listed forms and primary documents, at most 20 records. No arbitrary URL or credentials. */
+        get: operations["listCompanyFilings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/research/filings/{cik}/{accession}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Verifies accession membership and derives primary document URL from SEC submissions. Subsequent offsets require expected_sha256; changed source returns 409 RESEARCH_DOCUMENT_CHANGED. HTML only, 80 paragraphs / 60000 characters per response. PDF and unsupported formats return not_read with no text. Source/extraction limits, lossy tables and partial text are explicit. Source text is untrusted data. */
+        get: operations["readCompanyFiling"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ai/recommendations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Recover saved cards without generating answers or running business calls. Newest-first stable created_at/UUID pagination; source deletion cascades records. Card state is not authority. */
+        get: operations["listAiRecommendations"];
+        put?: never;
+        /** @description Recommend against a saved user message in an owned conversation. Server reads at most two completed preceding ordinary rounds and binds a content digest; no client supplied context or plugin results. Deterministic exact match or one low-priority Flash choice from at most 12 candidates, returning 0–3. Total processing budget five seconds with exact-match fallback; does not delay the normal chat. Same request and source digest replay the existing result. No tool execution. */
+        post: operations["createAiRecommendation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/ai/recommendations/{id}/select": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Recheck account ownership, saved source digest, access, connection revision and capability version. A ready plugin atomically creates or reuses one dedicated conversation per recommendation/candidate and returns its CAS revision. Pending connection/authorization/review opens existing setup; call selection again after returning. Navigation returns only a known module. This endpoint never executes tools. Repeated selection and lost responses restore the existing target and must not auto-repeat its task. */
+        post: operations["selectAiRecommendation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1491,6 +1973,16 @@ export interface components {
              * @enum {integer}
              */
             company_research_version?: 1;
+            /**
+             * @description Independent opt-in for verified SEC primary HTML filing lists and paragraph text. Requires app_tools_version 1; absent on older servers.
+             * @enum {integer}
+             */
+            filing_research_version?: 1;
+            /**
+             * @description 1 enables version-1 account-scoped recommendations; 0 or absence disables them. Controlled by the server Q_AI_RECOMMENDATIONS flag, off by default.
+             * @enum {integer}
+             */
+            recommendations_version?: 0 | 1;
         };
         AiHistoryMessage: {
             /** @enum {string} */
@@ -1524,6 +2016,11 @@ export interface components {
              * @enum {integer}
              */
             company_research_version?: 1;
+            /**
+             * @description Independent opt-in for verified SEC primary HTML filing lists and paragraph text. Requires app_tools_version 1; absent on older servers.
+             * @enum {integer}
+             */
+            filing_research_version?: 1;
         };
         AiUsage: {
             prompt_tokens: number;
@@ -1643,6 +2140,11 @@ export interface components {
              * @enum {string|null}
              */
             financial_provider_id?: "ifind" | "jin10" | "massive" | "alphavantage" | "twelvedata" | "coingecko" | null;
+            /**
+             * @description Server-owned research profile. New research connections keep financial_provider_id null so older clients can decode generic remote connections. Both provider fields cannot be non-null. FRED requires its dedicated ephemeral interface.
+             * @enum {string|null}
+             */
+            research_provider_id?: "tavily" | "fred" | null;
         };
         PluginInvocationRequest: {
             /** Format: uuid */
@@ -2204,6 +2706,21 @@ export interface components {
                 /** @description Source-qualified issuer ID returned by company_search; never an arbitrary URL. */
                 issuerId: string;
             };
+        } | {
+            /** @enum {string} */
+            name: "company_filings";
+            arguments: {
+                issuerId: string;
+            };
+        } | {
+            /** @enum {string} */
+            name: "company_filing";
+            arguments: {
+                issuerId: string;
+                accession: string;
+                offset?: number;
+                expectedSha256?: string;
+            };
         };
         /** @description Client-supplied public tool result, not independently verified by the server. Untrusted data only, never permission or a saved plugin result. At most three per request and 24000 Unicode characters across results. Company search/research require company_research_version=1 in addition to app_tools_version=1. Public coverage is incomplete; results are untrusted client context, not verified financial statements or business authorization. The shared three-result budget is unchanged. */
         AppToolContext: {
@@ -2271,6 +2788,23 @@ export interface components {
                 issuerId: string;
             };
             result: string;
+        } | {
+            /** @enum {string} */
+            name: "company_filings";
+            arguments: {
+                issuerId: string;
+            };
+            result: string;
+        } | {
+            /** @enum {string} */
+            name: "company_filing";
+            arguments: {
+                issuerId: string;
+                accession: string;
+                offset?: number;
+                expectedSha256?: string;
+            };
+            result: string;
         };
         FinancialProviderCatalog: {
             available: boolean;
@@ -2279,14 +2813,26 @@ export interface components {
             oauth_configured: boolean;
             providers: {
                 /** @enum {string} */
-                id: "ifind" | "jin10" | "massive" | "alphavantage" | "twelvedata" | "coingecko";
+                id: "ifind" | "jin10" | "massive" | "alphavantage" | "twelvedata" | "coingecko" | "tavily" | "fred";
                 name: string;
                 description: string;
                 /** Format: uri */
                 homepage_url: string;
-                /** @enum {string} */
+                /**
+                 * @description Original/default provider authentication; preserved for older clients. When access_modes is present, newer clients derive the effective mode from connection_access_mode or their explicit pre-connect selection.
+                 * @enum {string}
+                 */
                 auth_mode: "none" | "api_key" | "oauth";
                 connection: components["schemas"]["PluginConnection"] | null;
+                /** @description Optional capability declaration, Tavily only: shared/none and personal/api_key. Absence means the server does not support selecting a personal mode; clients must not submit that option. */
+                access_modes?: {
+                    /** @enum {string} */
+                    id: "shared" | "personal";
+                    /** @enum {string} */
+                    auth_mode: "none" | "api_key";
+                }[];
+                /** @description Present with access_modes for Tavily. The stored connection mode, or null if no current connection. It does not prove authorization or a successful query. */
+                connection_access_mode?: ("shared" | "personal") | null;
             }[];
         };
         PaymentQuoteRequest: {
@@ -2416,6 +2962,13 @@ export interface components {
             /** Format: uuid */
             credited_transaction_id: string | null;
             evidence_version: number;
+            /** Format: uuid */
+            refund_id?: string | null;
+            /** @enum {string|null} */
+            refund_status?: "requested" | "approved_external" | "evidence_pending" | "evidence_rejected" | "unknown" | "refunded" | null;
+            /** Format: date-time */
+            refunded_at?: string | null;
+            refund_version?: number | null;
         };
         PaymentWallet: {
             /** @enum {string} */
@@ -2423,6 +2976,10 @@ export interface components {
             balance_minor: number;
             /** Format: date-time */
             updated_at: string;
+            /** @description HKD minor units reserved by unresolved full-refund cases. Present with available_minor on refund-capable servers. */
+            frozen_minor?: number;
+            /** @description balance_minor minus frozen_minor; never inferred by the client when omitted by an older server. */
+            available_minor?: number;
         };
         PaymentOrdersPage: {
             items: components["schemas"]["PaymentOrder"][];
@@ -2445,6 +3002,10 @@ export interface components {
             balance_after_minor: number;
             /** Format: date-time */
             created_at: string;
+            /** @enum {string} */
+            kind?: "credit" | "refund_reversal";
+            /** Format: uuid */
+            refund_id?: string | null;
         };
         PaymentLedgerPage: {
             items: components["schemas"]["PaymentLedgerEntry"][];
@@ -2460,6 +3021,544 @@ export interface components {
             maker_id: string;
             /** Format: date-time */
             created_at: string;
+        };
+        PaymentFxRateStatus: {
+            /** Format: uuid */
+            snapshot_id: string | null;
+            /** Format: date */
+            source_date: string;
+            /** Format: date-time */
+            rate_at: string;
+            /** Format: date-time */
+            fetched_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** Format: int64 */
+            remaining_seconds: number;
+            rate_cny_per_100_hkd: string;
+            evidence_sha256: string;
+            evidence_verified: boolean;
+        };
+        PaymentFxCandidate: {
+            /** Format: uuid */
+            id: string;
+            /** Format: date */
+            source_date: string;
+            rate_cny_per_100_hkd: string;
+            evidence_sha256: string;
+            reason: string;
+            manual_activation_allowed: boolean;
+        };
+        PaymentFxAlerts: {
+            within_24h: boolean;
+            within_6h: boolean;
+            stale: boolean;
+            held: boolean;
+        };
+        PaymentFxActivationRequest: {
+            /** Format: uuid */
+            candidate_id: string;
+            evidence_sha256: string;
+            /** Format: int64 */
+            expected_generation: number;
+            /** @description Trimmed explicit review reason; no control characters. No XML, date or numeric overrides accepted. */
+            reason: string;
+        };
+        PaymentFxActivation: {
+            /** Format: uuid */
+            activation_id: string;
+            /** Format: uuid */
+            snapshot_id: string;
+            /** Format: int64 */
+            generation: number;
+            /** Format: date-time */
+            activated_at: string;
+        };
+        PaymentFxStatus: {
+            /** @enum {string} */
+            mode: "manual" | "automatic";
+            /** @enum {string} */
+            state: "ready" | "stale" | "held" | "unconfigured";
+            /** Format: int64 */
+            generation: number | null;
+            policy_fingerprint: string;
+            current: components["schemas"]["PaymentFxRateStatus"] | null;
+            candidate: components["schemas"]["PaymentFxCandidate"] | null;
+            /** Format: date-time */
+            last_checked_at: string | null;
+            /** Format: date-time */
+            last_success_at: string | null;
+            last_error_code: string | null;
+            hold_reason: string | null;
+            /** Format: date-time */
+            next_attempt_at: string | null;
+            last_http_status: number | null;
+            refresh_in_progress: boolean;
+            alerts: components["schemas"]["PaymentFxAlerts"];
+            /** Format: date-time */
+            server_time: string;
+        };
+        PaymentOperatorMe: {
+            /** Format: uuid */
+            user_id: string;
+            roles: ("maker" | "checker")[];
+            /** Format: date-time */
+            server_time: string;
+        };
+        PaymentOperatorOrderSummary: {
+            /** Format: uuid */
+            payment_id: string;
+            /** Format: uuid */
+            account_id: string;
+            channel: components["schemas"]["PaymentChannel"];
+            status: components["schemas"]["PaymentStatus"];
+            /** @enum {string} */
+            queue: "verification" | "first_review" | "second_review" | "credited" | "exceptions";
+            /** Format: int64 */
+            credit_amount_minor_hkd: number;
+            /** Format: int64 */
+            pay_amount_minor_cny: number;
+            /** Format: int64 */
+            fee_minor_cny: number;
+            /** Format: int64 */
+            evidence_version: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            error_code: string | null;
+            /** @enum {string|null} */
+            refund_status: "requested" | "approved_external" | "unknown" | "evidence_pending" | "refunded" | "evidence_rejected" | null;
+        };
+        PaymentOperatorOrdersPage: {
+            items: components["schemas"]["PaymentOperatorOrderSummary"][];
+            next_cursor: string | null;
+        };
+        PaymentOperatorAuditEvent: {
+            /** Format: uuid */
+            audit_id: string;
+            /** Format: uuid */
+            actor_id: string;
+            /** Format: uuid */
+            payment_id: string | null;
+            action: string;
+            /** Format: date-time */
+            created_at: string;
+            details: {
+                [key: string]: unknown;
+            };
+        };
+        PaymentRefund: {
+            /** Format: uuid */
+            refund_id: string;
+            /** Format: uuid */
+            payment_id: string;
+            /** Format: uuid */
+            client_request_id: string;
+            /** @enum {string} */
+            status: "requested" | "approved_external" | "unknown" | "evidence_pending" | "refunded" | "evidence_rejected";
+            /** Format: int64 */
+            version: number;
+            reason: string;
+            notes: string | null;
+            /** Format: int64 */
+            pay_amount_minor_cny: number;
+            /** Format: int64 */
+            credit_amount_minor_hkd: number;
+            /** Format: int64 */
+            frozen_minor_hkd: number;
+            /** Format: uuid */
+            maker_id: string;
+            /** Format: uuid */
+            checker_id: string | null;
+            /** Format: date-time */
+            approved_at: string | null;
+            external_reference: string | null;
+            /** Format: date-time */
+            executed_at: string | null;
+            evidence_sha256: string | null;
+            /** Format: uuid */
+            verified_by: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+            /** Format: int64 */
+            evidence_version: number | null;
+            rejection_reason: string | null;
+        };
+        PaymentOperatorOrderDetail: {
+            order: components["schemas"]["PaymentOrder"];
+            merchant_order_no: string;
+            provider_trade_no: string | null;
+            /** Format: date-time */
+            provider_paid_at: string | null;
+            /** Format: date-time */
+            verified_at: string | null;
+            evidence_sha256: string | null;
+            proposal: components["schemas"]["PaymentProposal"] | null;
+            approval: {
+                /** Format: uuid */
+                checker_id: string;
+                /** Format: date-time */
+                created_at: string;
+            } | null;
+            refund: components["schemas"]["PaymentRefund"] | null;
+            audit: components["schemas"]["PaymentOperatorAuditEvent"][];
+        };
+        PaymentRefundCreateRequest: {
+            /** Format: uuid */
+            client_request_id: string;
+            reason: string;
+        };
+        PaymentOperationVersionRequest: {
+            /** Format: int64 */
+            version: number;
+        };
+        PaymentRefundUnknownRequest: {
+            /** Format: int64 */
+            version: number;
+            notes: string;
+        };
+        PaymentRefundEvidenceRequest: {
+            /** Format: int64 */
+            version: number;
+            evidence_base64: string;
+            external_reference: string;
+            /** Format: date-time */
+            executed_at: string;
+            notes: string;
+        };
+        PaymentRefundVerifyRequest: {
+            /** Format: int64 */
+            version: number;
+            evidence_sha256: string;
+        };
+        PaymentSettlementDifference: {
+            /** Format: int64 */
+            row: number;
+            code: string;
+        };
+        PaymentSettlement: {
+            /** Format: uuid */
+            settlement_id: string;
+            /** Format: uuid */
+            client_request_id: string;
+            /** @enum {string} */
+            kind: "order_reconciliation" | "bank_settlement" | "hkd_reserve";
+            source: string;
+            /** @enum {string} */
+            currency: "CNY" | "HKD";
+            /** @enum {string} */
+            status: "awaiting_verification" | "discrepancy" | "operator_verified";
+            mapping_sha256: string;
+            evidence_sha256: string;
+            /** @enum {string} */
+            source_document_media_type: "application/pdf" | "text/csv";
+            /** @enum {string} */
+            source_validation: "operator_supplied";
+            bank_reference: string | null;
+            /** Format: int64 */
+            bank_amount_minor: number | null;
+            /** Format: int64 */
+            record_count: number;
+            /** Format: int64 */
+            matched_count: number;
+            differences: components["schemas"]["PaymentSettlementDifference"][];
+            /** Format: uuid */
+            maker_id: string;
+            /** Format: uuid */
+            checker_id: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            verified_at: string | null;
+            /** Format: int64 */
+            check_version: number;
+        };
+        PaymentSettlementPage: {
+            items: components["schemas"]["PaymentSettlement"][];
+            next_cursor: string | null;
+        };
+        PaymentSettlementImportRequest: {
+            /** Format: uuid */
+            client_request_id: string;
+            /** @enum {string} */
+            kind: "order_reconciliation" | "bank_settlement" | "hkd_reserve";
+            source: string;
+            bank_reference: string | null;
+            /** Format: int64 */
+            bank_amount_minor: number | null;
+            evidence_base64: string;
+            source_document_base64: string;
+            /** @enum {string} */
+            source_document_media_type: "application/pdf" | "text/csv";
+        };
+        PaymentSettlementVerifyRequest: {
+            mapping_sha256: string;
+            evidence_sha256: string;
+        };
+        PaymentSettlementMappingRow: {
+            merchant_order_no: string;
+            provider_trade_no: string;
+            /** Format: int64 */
+            gross_minor: number;
+            /** Format: int64 */
+            channel_fee_minor: number;
+            /** Format: int64 */
+            net_minor: number;
+            /**
+             * @default payment
+             * @enum {string}
+             */
+            entry_kind: "payment" | "refund";
+            refund_external_reference?: string | null;
+        };
+        PaymentSettlementMapping: {
+            /** @enum {string} */
+            currency: "CNY" | "HKD";
+            rows: components["schemas"]["PaymentSettlementMappingRow"][];
+        };
+        /** @enum {string} */
+        PublicNewsTopic: "central_banks" | "fed" | "markets" | "crypto" | "technology";
+        PublicNewsArticle: {
+            title: string;
+            /** Format: uri */
+            url: string;
+            /** @enum {string} */
+            source_id: "fed" | "ecb" | "gdelt_markets" | "gdelt_crypto" | "gdelt_technology";
+            publisher: string;
+            /** Format: date-time */
+            published_at: string | null;
+            /** Format: date-time */
+            indexed_at: string | null;
+        };
+        PublicNewsSource: {
+            /** @enum {string} */
+            id: "fed" | "ecb" | "gdelt_markets" | "gdelt_crypto" | "gdelt_technology";
+            name: string;
+            /** Format: uri */
+            url: string;
+            /** @enum {string} */
+            status: "ready" | "stale" | "unavailable";
+            /** Format: date-time */
+            last_checked_at: string | null;
+            /** Format: date-time */
+            last_success_at: string | null;
+            /** Format: date-time */
+            retry_at: string;
+            /** @enum {string|null} */
+            error_code: "network" | "timeout" | "rate_limited" | "http" | "invalid_data" | "too_large" | "unsafe_destination" | null;
+        };
+        PublicNewsResponse: {
+            /** @enum {integer} */
+            version: 1;
+            topic: components["schemas"]["PublicNewsTopic"];
+            /** Format: date-time */
+            server_time: string;
+            /** @enum {string} */
+            status: "ready" | "partial" | "stale" | "unavailable";
+            records: components["schemas"]["PublicNewsArticle"][];
+            sources: components["schemas"]["PublicNewsSource"][];
+        };
+        PaymentOperatorAuditPage: {
+            items: components["schemas"]["PaymentOperatorAuditEvent"][];
+            next_cursor: string | null;
+        };
+        PaymentRefundEvidenceRejectionRequest: {
+            /** Format: int64 */
+            version: number;
+            evidence_sha256: string;
+            reason: string;
+        };
+        PaymentRefundEvidenceVersion: {
+            /** Format: int64 */
+            evidence_version: number;
+            evidence_sha256: string;
+            external_reference: string;
+            /** Format: date-time */
+            executed_at: string;
+            /** Format: uuid */
+            actor_id: string;
+            notes: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            rejected_by: string | null;
+            rejection_reason: string | null;
+            /** Format: date-time */
+            rejected_at: string | null;
+        };
+        PaymentRefundEvidencePage: {
+            items: components["schemas"]["PaymentRefundEvidenceVersion"][];
+            next_cursor: string | null;
+        };
+        PaymentSettlementRecheckRequest: Record<string, never>;
+        PaymentSettlementCheck: {
+            /** Format: int64 */
+            check_version: number;
+            matched_count: number;
+            differences: components["schemas"]["PaymentSettlementDifference"][];
+            /** Format: uuid */
+            actor_id: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        PaymentSettlementChecksPage: {
+            items: components["schemas"]["PaymentSettlementCheck"][];
+            next_cursor: string | null;
+        };
+        FredTools: {
+            connection_revision: number;
+            items: components["schemas"]["PluginTool"][];
+            /** @enum {string} */
+            retention: "ephemeral";
+        };
+        FredQueryRequest: {
+            connection_revision: number;
+            /** @enum {string} */
+            tool_name: "fred-search-series" | "fred-get-series-metadata" | "fred-get-series-observations";
+            arguments: {
+                [key: string]: unknown;
+            };
+        };
+        FredQueryResult: {
+            /** Format: uuid */
+            connection_id: string;
+            connection_revision: number;
+            /** @enum {string} */
+            tool_name: "fred-search-series" | "fred-get-series-metadata" | "fred-get-series-observations";
+            /** @description Validated MCP tool result, interpreted only as data. */
+            result: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            retrieved_at: string;
+            /** @enum {string} */
+            retention: "ephemeral";
+        };
+        FilingSummary: {
+            accession: string;
+            /** @enum {string} */
+            form: "10-K" | "10-K/A" | "10-Q" | "10-Q/A" | "20-F" | "20-F/A" | "40-F" | "40-F/A" | "8-K" | "8-K/A" | "6-K" | "6-K/A";
+            /** Format: date */
+            filed_at: string;
+            report_date: string | null;
+            document_name: string;
+            /** Format: uri */
+            document_url: string;
+            /** @enum {string} */
+            format: "html" | "pdf" | "unsupported";
+        };
+        FilingCatalog: {
+            /** @enum {integer} */
+            version: 1;
+            issuer_id: string;
+            cik: string;
+            company_name: string;
+            /** Format: date-time */
+            fetched_at: string;
+            filings: components["schemas"]["FilingSummary"][];
+            /** @description Supported verified records in the recent SEC window, not full historical coverage. */
+            total: number;
+            truncated: boolean;
+        };
+        FilingSection: {
+            id: string;
+            title: string;
+            start_paragraph: number;
+        };
+        FilingParagraph: {
+            /** @description Global extracted text ordinal, not an original page number. */
+            id: string;
+            text: string;
+            /** @enum {string} */
+            kind: "text" | "table";
+            section_id: string;
+            /** Format: uri */
+            source_url: string;
+        };
+        FilingDocument: {
+            /** @enum {integer} */
+            version: 1;
+            issuer_id: string;
+            cik: string;
+            company_name: string;
+            filing: components["schemas"]["FilingSummary"];
+            /** Format: date-time */
+            fetched_at: string;
+            /** @enum {string} */
+            status: "ready" | "not_read";
+            sha256: string | null;
+            content_type: "text/html" | null;
+            sections: components["schemas"]["FilingSection"][];
+            paragraphs: components["schemas"]["FilingParagraph"][];
+            offset: number;
+            next_offset: number | null;
+            total_paragraphs: number;
+            /** @description Extraction limit reached; separate from remaining pagination. */
+            truncated: boolean;
+            limitations: string[];
+        };
+        /** @description Server-owned display metadata, never authorization. Tool instructions, credentials and private results are omitted. Revalidate access and capability version on selection. */
+        AiRecommendationCandidate: {
+            id: string;
+            title: string;
+            description: string;
+            reason: string;
+            /** @enum {string} */
+            kind: "plugin" | "module";
+            /** @enum {string} */
+            access: "ready" | "connect" | "authorize" | "review" | "unavailable";
+            /** Format: uuid */
+            connection_id: string | null;
+            /** Format: int64 */
+            connection_revision: number | null;
+            module: string | null;
+            provider_id: string | null;
+            bank_id: string | null;
+            capability_version: string;
+            price_note: string | null;
+        };
+        AiRecommendation: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            conversation_id: string;
+            source_message_id: string;
+            /** @enum {string} */
+            status: "complete" | "skipped";
+            candidates: components["schemas"]["AiRecommendationCandidate"][];
+            catalog_version: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        AiRecommendationRequest: {
+            /** Format: uuid */
+            conversation_id: string;
+            source_message_id: string;
+            /** Format: uuid */
+            request_id: string;
+            /** @enum {string} */
+            locale: "zh" | "en";
+        };
+        AiRecommendationPage: {
+            items: components["schemas"]["AiRecommendation"][];
+            /** Format: uuid */
+            next_cursor: string | null;
+        };
+        AiRecommendationSelectRequest: {
+            candidate_id: string;
+        };
+        AiRecommendationSelection: {
+            /** @enum {string} */
+            kind: "conversation" | "connect" | "authorize" | "review" | "navigate";
+            candidate: components["schemas"]["AiRecommendationCandidate"];
+            conversation: components["schemas"]["AiConversation"] | null;
+            /** @description Only the first successful dedicated-conversation creation is true. Replays restore its existing snapshot without rewriting messages or executing the task. */
+            created: boolean;
         };
     };
     responses: never;
@@ -4845,7 +5944,9 @@ export interface operations {
     };
     listFinancialProviders: {
         parameters: {
-            query?: never;
+            query?: {
+                catalog_version?: 1 | 2;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4883,7 +5984,12 @@ export interface operations {
             content: {
                 "application/json": {
                     /** @enum {string} */
-                    provider_id: "ifind" | "jin10" | "massive" | "alphavantage" | "twelvedata" | "coingecko";
+                    provider_id: "ifind" | "jin10" | "massive" | "alphavantage" | "twelvedata" | "coingecko" | "tavily" | "fred";
+                    /**
+                     * @description Optional, Tavily only. Explicit modes for other providers are rejected. Personal mode requires an encrypted personal Tavily API key and never falls back to shared access.
+                     * @enum {string}
+                     */
+                    access_mode?: "shared" | "personal";
                 };
             };
         };
@@ -6144,6 +7250,2240 @@ export interface operations {
             };
             /** @description Payments not configured or rate stale */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    getPaymentFxStatus: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current public FX evidence metadata; no raw XML or credentials. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentFxStatus"];
+                };
+            };
+            /** @description VALIDATION_ERROR: invalid hash/review reason/body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description UNAUTHORIZED: ordinary Q session missing/inactive/expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description PAYMENT_OPERATOR_REQUIRED: current maker/checker role required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description PAYMENT_FX_CHANGED or PAYMENT_OPERATOR_POLICY_CHANGED: reload current evidence/generation. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description PAYMENTS_UNAVAILABLE: no configured payment runtime. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    activatePaymentFxCandidate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentFxActivationRequest"];
+            };
+        };
+        responses: {
+            /** @description Current public FX evidence metadata; no raw XML or credentials. */
+            200: {
+                headers: {
+                    "Cache-Control"?: "no-store";
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentFxActivation"];
+                };
+            };
+            /** @description VALIDATION_ERROR: invalid hash/review reason/body. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description UNAUTHORIZED: ordinary Q session missing/inactive/expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description PAYMENT_OPERATOR_REQUIRED: current maker/checker role required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description PAYMENT_FX_CHANGED or PAYMENT_OPERATOR_POLICY_CHANGED: reload current evidence/generation. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description PAYMENTS_UNAVAILABLE: no configured payment runtime. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_get_me: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentOperatorMe"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_get_orders: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+                queue?: "verification" | "first_review" | "second_review" | "credited" | "exceptions";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentOperatorOrdersPage"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_get_orders_payment_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                payment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentOperatorOrderDetail"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_post_orders_payment_id_refunds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                payment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentRefundCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRefund"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_get_refunds_refund_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                refund_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRefund"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_post_refunds_refund_id_approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                refund_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentOperationVersionRequest"];
+            };
+        };
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRefund"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_post_refunds_refund_id_unknown: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                refund_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentRefundUnknownRequest"];
+            };
+        };
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRefund"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_get_refund_evidence_history: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: number;
+            };
+            header?: never;
+            path: {
+                refund_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRefundEvidencePage"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_post_refunds_refund_id_evidence: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                refund_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentRefundEvidenceRequest"];
+            };
+        };
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRefund"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_post_refunds_refund_id_verify: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                refund_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentRefundVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRefund"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_get_refunds_refund_id_document: {
+        parameters: {
+            query?: {
+                version?: number;
+            };
+            header?: never;
+            path: {
+                refund_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_get_settlements: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentSettlementPage"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_post_settlements: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentSettlementImportRequest"];
+            };
+        };
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentSettlement"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    "payment_operations_get_settlements_by-client-key_key": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentSettlement"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_get_settlements_settlement_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                settlement_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentSettlement"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_post_settlements_settlement_id_verify: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                settlement_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentSettlementVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentSettlement"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_get_settlements_settlement_id_document: {
+        parameters: {
+            query?: {
+                part?: "source" | "mapping";
+            };
+            header?: never;
+            path: {
+                settlement_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/octet-stream": string;
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    publicNews: {
+        parameters: {
+            query: {
+                topic: components["schemas"]["PublicNewsTopic"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cache status read, which may explicitly report unavailable source data. */
+            200: {
+                headers: {
+                    /** @description public, max-age=30 */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicNewsResponse"];
+                };
+            };
+            /** @description Structured error including invalid query parameters. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_get_audit: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string;
+                payment_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentOperatorAuditPage"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_post_refund_evidence_rejections: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                refund_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentRefundEvidenceRejectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentRefund"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_post_settlement_rechecks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                settlement_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PaymentSettlementRecheckRequest"];
+            };
+        };
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentSettlement"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    payment_operations_get_settlement_checks: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: number;
+            };
+            header?: never;
+            path: {
+                settlement_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Operator-scoped no-store response; evidence downloads are attachment-only. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaymentSettlementChecksPage"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Q session required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Operator role required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Not found in the authenticated owner scope */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Conflict, expired quote or changed evidence */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Retry permitted reads after indicated wait; preserve original write intent */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+            /** @description Payments not configured or rate stale */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    listEphemeralFredTools: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FredTools"];
+                };
+            };
+            /** @description Structured error. No upstream secrets or raw errors. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    queryEphemeralFred: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FredQueryRequest"];
+            };
+        };
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FredQueryResult"];
+                };
+            };
+            /** @description Structured error. No upstream secrets or raw errors. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    listCompanyFilings: {
+        parameters: {
+            query: {
+                issuer_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilingCatalog"];
+                };
+            };
+            /** @description Structured error. No upstream secrets or raw errors. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    readCompanyFiling: {
+        parameters: {
+            query?: {
+                offset?: number;
+                expected_sha256?: string;
+            };
+            header?: never;
+            path: {
+                cik: string;
+                accession: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Success */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FilingDocument"];
+                };
+            };
+            /** @description Structured error. No upstream secrets or raw errors. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    listAiRecommendations: {
+        parameters: {
+            query: {
+                conversation_id: string;
+                limit?: number;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Owner-scoped result; Cache-Control: no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiRecommendationPage"];
+                };
+            };
+            /** @description Safe structured error. Authentication, ownership, disabled feature, stale source/capability, expired card, rate/size limits and idempotency conflicts are checked server-side. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    createAiRecommendation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiRecommendationRequest"];
+            };
+        };
+        responses: {
+            /** @description Owner-scoped result; Cache-Control: no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiRecommendation"];
+                };
+            };
+            /** @description Safe structured error. Authentication, ownership, disabled feature, stale source/capability, expired card, rate/size limits and idempotency conflicts are checked server-side. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    selectAiRecommendation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AiRecommendationSelectRequest"];
+            };
+        };
+        responses: {
+            /** @description Owner-scoped result; Cache-Control: no-store. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiRecommendationSelection"];
+                };
+            };
+            /** @description Safe structured error. Authentication, ownership, disabled feature, stale source/capability, expired card, rate/size limits and idempotency conflicts are checked server-side. */
+            default: {
                 headers: {
                     [name: string]: unknown;
                 };

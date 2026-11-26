@@ -90,7 +90,7 @@ jobs:
       - name: Verify artifact revision and checksums
         working-directory: web
         run: |
-          node -e "const v=JSON.parse(require('fs').readFileSync('dist/version.json')); if(v.sha!==process.env.CI_COMMIT_SHA || v.mode!=='demo' || v.sourceDirty) process.exit(1)"
+          node -e "const v=JSON.parse(require('fs').readFileSync('dist/version.json')); if(v.sha!==process.env.CI_COMMIT_SHA || v.mode!=='admin' || v.sourceDirty) process.exit(1)"
           mkdir -p .local
           (cd dist && find . -type f -print0 | sort -z | xargs -0 sha256sum) > .local/SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -138,6 +138,7 @@ jobs:
       - name: Verify generated API types and web export
         run: |
           npm --prefix mobile run api:generate
+          node backend/scripts/check-contract-fragments.mjs
           git diff --exit-code -- mobile/shared/src/generated.ts
           npm --prefix mobile run export:web
 
@@ -209,8 +210,14 @@ jobs:
           cargo clippy --locked --manifest-path backend/Cargo.toml --all-targets --all-features -- -D warnings
           cargo test --locked --manifest-path backend/Cargo.toml --all-features --test plugins -- --ignored
           cargo test --locked --manifest-path backend/Cargo.toml --all-features --test ai_plugins -- --ignored
+          cargo test --locked --manifest-path backend/Cargo.toml --all-features --test recommendations -- --ignored
           cargo test --locked --manifest-path backend/Cargo.toml --all-features --test payments -- --ignored
+          cargo test --locked --manifest-path backend/Cargo.toml --all-features --test payment_fx -- --ignored
+          cargo test --locked --manifest-path backend/Cargo.toml --all-features --test payment_operations -- --ignored
+          cargo test --locked --manifest-path backend/Cargo.toml --all-features --test payment_upgrade -- --ignored
+          cargo test --locked --manifest-path backend/Cargo.toml --all-features --test market_news -- --ignored
           cargo test --locked --manifest-path backend/Cargo.toml --all-features --test financial_plugins -- --ignored
+          cargo test --locked --manifest-path backend/Cargo.toml --all-features --test filing_research
           cargo test --locked --manifest-path backend/Cargo.toml --all-features --lib trusted_readonly_rechecks -- --ignored
 
   deploy-check:

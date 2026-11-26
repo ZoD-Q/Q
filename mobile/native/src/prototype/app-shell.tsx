@@ -8,9 +8,7 @@ import { useIsFocused } from "expo-router/react-navigation";
 import {
   MessageCircle,
   BarChart3,
-  Clapperboard,
   ChevronRight,
-  CreditCard,
   Code2,
   History,
   KeyRound,
@@ -28,8 +26,6 @@ import { Divider, IconAction, Type, useDesign, type PageId } from "./design";
 import { ChatPage, HistoryPage, type Conversation } from "./chat";
 import { ProfilePage } from "./account-pages";
 import { ServicePage } from "./services";
-import { VideoCreate } from "./video/video-create";
-import { CreatorFeed } from "./video/creator-feed";
 import { useChat } from "./ai-chat/use-chat";
 import { PluginWorkbenchPage } from "./plugin-workbench/workbench";
 import { PluginHostPage } from "./plugin-host/page";
@@ -39,7 +35,9 @@ import { useSocial } from "./social";
 import { MarketDataPage } from './market-data/page';
 import { DataServicePage } from './data-service/page';
 import { validateAppNavigationAction, type AppNavigationAction } from './app-assistant/core';
+import { isRetiredModuleId, retiredModuleMessage, type RetiredModuleId } from './app-assistant/catalog';
 import { getSessionRevision } from '../services/session-store';
+import { recommendationNavigation, type RecommendationCandidate } from './recommendations/core';
 
 const serviceNavigation: {
   id: PageId;
@@ -47,12 +45,10 @@ const serviceNavigation: {
   en: string;
   icon: LucideIcon;
 }[] = [
-  { id: "video", zh: "视频创作", en: "Video studio", icon: Clapperboard },
   { id: "plugins", zh: "插件", en: "Plugins", icon: Layers3 },
   { id: "market-data", zh: "金融数据", en: "Financial data", icon: TrendingUp },
   { id: "data-service", zh: "数据服务", en: "Data service", icon: BarChart3 },
   { id: "plugin-workbench", zh: "插件工作台", en: "Plugin workbench", icon: Code2 },
-  { id: "installments", zh: "分期", en: "Installments", icon: CreditCard },
   { id: "insurance", zh: "保险", en: "Insurance", icon: ShieldCheck },
   { id: "finance", zh: "理财", en: "Financial services", icon: TrendingUp },
   { id: "wallet", zh: "钱包", en: "Wallet", icon: Wallet },
@@ -430,7 +426,7 @@ function Rail({
     </View>
   );
 }
-export function PrototypeApp({ initialPage = "chat" }: { initialPage?: PageId }) {
+export function PrototypeApp({ initialPage = "chat", retiredEntry }: { initialPage?: PageId; retiredEntry?: RetiredModuleId }) {
   const { colors, text, phone, notice, notify, locale } = useDesign();
   const insets = useSafeAreaInsets();
   const [page, setPage] = useState<PageId>(initialPage);
@@ -438,11 +434,12 @@ export function PrototypeApp({ initialPage = "chat" }: { initialPage?: PageId })
   const [sidebar, setSidebar] = useState(true);
   const [drawer, setDrawer] = useState(false);
   const [pendingPluginIntent, updatePluginIntent] = useReducer(pluginEntryIntentReducer, null);
+  const [recommendationEntry, setRecommendationEntry] = useState<{ revision: number; owner: string; candidate: RecommendationCandidate } | null>(null);
   const focused = useIsFocused();
   const [foreground, setForeground] = useState(AppState.currentState === "active");
   const social = useSocial();
   const active = focused && foreground;
-  const chat = useChat(active && (page === "chat" || page === "plugins" || page === "history"), locale);
+  const chat = useChat(active && (page === "chat" || page === "plugins" || page === "history"), locale, active && page === 'chat');
   const items = chat.items;
   const reduced = useReducedMotion();
   const navigate = (next: PageId, action?: AppNavigationAction) => {
@@ -452,7 +449,11 @@ export function PrototypeApp({ initialPage = "chat" }: { initialPage?: PageId })
     setDrawer(false);
   };
   const openAppAction = (value: AppNavigationAction) => {
-    if (!active || chat.busy || chat.historyBusy) return;
+    if (!active || chat.busy || chat.historyBusy || chat.recommendationBusy) return;
+    if (isRetiredModuleId(value?.module)) {
+      notify(retiredModuleMessage(value.module, locale));
+      return;
+    }
     try {
       const action = validateAppNavigationAction(value);
       if (action.module === 'social') { setDrawer(false); router.push('/social'); }
@@ -460,12 +461,31 @@ export function PrototypeApp({ initialPage = "chat" }: { initialPage?: PageId })
     } catch { notify(text('该入口暂不可用，请从侧栏打开。', 'This entry is unavailable. Open it from the sidebar.')); }
   };
   const entry = appEntry && appEntry.revision === getSessionRevision() && appEntry.owner === (chat.session?.user.id ?? null) ? appEntry.action : null;
+  const recommendationTarget = recommendationEntry && recommendationEntry.revision === getSessionRevision() && recommendationEntry.owner === chat.session?.user.id ? recommendationEntry.candidate : null;
+  const openRecommendation = async (recordId: string, candidateId: string, continueExisting = false) => {
+    if (!active || chat.busy || chat.historyBusy) return;
+    const result = await chat.selectRecommendation(recordId, candidateId, continueExisting);
+    if (!result) return;
+    if (result.kind === 'conversation') { navigate('chat'); return; }
+    if (result.kind === 'navigate') {
+      const action = recommendationNavigation(result.candidate, chat.recommendationQuestion(recordId), locale);
+      if (action) openAppAction(action);
+      return;
+    }
+    if (!chat.session) return;
+    setRecommendationEntry({ revision: getSessionRevision(), owner: chat.session.user.id, candidate: result.candidate });
+    navigate('plugins');
+  };
+  const returnToRecommendedQuestion = () => { chat.openRecommendationSource(); navigate('chat'); };
   const newChat = () => { chat.newConversation(); navigate("chat"); };
   const open = (id: string) => { chat.openConversation(id); navigate("chat"); };
   useEffect(() => {
     const subscription = AppState.addEventListener("change", value => setForeground(value === "active"));
     return () => subscription.remove();
   }, []);
+  useEffect(() => {
+    if (retiredEntry) notify(retiredModuleMessage(retiredEntry, locale));
+  }, [retiredEntry, locale, notify]);
   useEffect(() => {
     if (!notice) return;
     const timer = setTimeout(() => notify(""), 4000);
@@ -479,7 +499,7 @@ export function PrototypeApp({ initialPage = "chat" }: { initialPage?: PageId })
         return true;
       }
       if (page !== "chat") {
-        setPage(page === "creators" ? "video" : page === "plugin-workbench" ? "plugins" : "chat");
+        setPage(page === "plugin-workbench" ? "plugins" : "chat");
         return true;
       }
       return false;
@@ -576,9 +596,11 @@ export function PrototypeApp({ initialPage = "chat" }: { initialPage?: PageId })
         </View>
         <Reveal key={page} style={{ flex: 1 }}>
           {!active ? <View style={{ flex: 1 }} /> : page === "chat" ? (
-            <ChatPage controller={chat} onOpenPlugins={() => navigate("plugins")} onOpenFinancialService={navigate} onOpenMarketData={() => navigate('market-data')} onOpenAppAction={openAppAction} />
+            <ChatPage controller={chat} onOpenPlugins={() => navigate("plugins")} onOpenFinancialService={navigate} onOpenMarketData={() => navigate('market-data')} onOpenAppAction={openAppAction} onSelectRecommendation={(recordId, candidateId, continueExisting) => { void openRecommendation(recordId, candidateId, continueExisting); }} />
           ) : page === 'market-data' ? (
             <MarketDataPage key={`${chat.privacyEpoch}:${JSON.stringify(entry)}`} active={active} signedIn={Boolean(chat.session)} initialQuery={entry?.module === 'market-data' ? entry.marketQuery : undefined}
+              initialCompanyQuery={entry?.module === 'market-data' ? entry.companyQuery : undefined} initialCompanyIssuerId={entry?.module === 'market-data' ? entry.companyIssuerId : undefined}
+              initialCompanyView={entry?.module === 'market-data' ? entry.companyView : undefined} initialCompanyAccession={entry?.module === 'market-data' ? entry.companyAccession : undefined}
               conversations={chat.items.filter(item => !item.localOnly && !item.plugin && !item.messages.some(message => message.localFinance || message.financeResult)).map(item => ({ id: item.id, title: item.title }))}
               historyBusy={chat.historyBusy} historyError={Boolean(chat.historyError)} hasMoreHistory={Boolean(chat.historyCursor)} onLoadHistory={more => { void chat.loadHistory(more); }}
               onAnalyze={async (draft, conversationId, signal) => {
@@ -588,10 +610,6 @@ export function PrototypeApp({ initialPage = "chat" }: { initialPage?: PageId })
               }} />
           ) : page === 'data-service' ? (
             <DataServicePage />
-          ) : page === "video" ? (
-            <VideoCreate onOpenFeed={() => navigate("creators")} onOpenApi={() => navigate("keys")} />
-          ) : page === "creators" ? (
-            <CreatorFeed onBack={() => navigate("video")} />
           ) : page === "history" ? (
             <HistoryPage controller={chat} items={items} onOpen={open} onNew={newChat} />
           ) : page === "profile" ? (
@@ -599,7 +617,13 @@ export function PrototypeApp({ initialPage = "chat" }: { initialPage?: PageId })
           ) : page === "plugin-workbench" ? (
             <PluginWorkbenchPage onBack={() => navigate("plugins")} onConnect={intent => { updatePluginIntent({ type: "received", intent }); navigate("plugins"); }} />
           ) : page === "plugins" ? (
-            <PluginHostPage active={active} chat={chat} initialIntent={pendingPluginIntent} onIntentHandled={(intent, outcome) => updatePluginIntent({ type: "settled", intent, outcome })} onOpenWorkbench={() => navigate("plugin-workbench")} onOpenMarketData={() => navigate('market-data')} onSelect={connection => { chat.selectPlugin(connection); navigate("chat"); }} />
+            <PluginHostPage key={recommendationTarget?.id ?? 'plugins'} active={active} chat={chat} initialIntent={pendingPluginIntent} recommendationTarget={recommendationTarget}
+              onReturnToRecommendation={chat.pendingRecommendation ? returnToRecommendedQuestion : undefined}
+              onIntentHandled={(intent, outcome) => updatePluginIntent({ type: "settled", intent, outcome })} onOpenWorkbench={() => navigate("plugin-workbench")} onOpenMarketData={() => navigate('market-data')} onSelect={connection => {
+                if (connection.research_provider_id === 'fred') { notify(text('请从金融插件进入 FRED 临时研究，查询和结果不会保存到聊天。', 'Open FRED temporary research from Financial plugins. Queries and results are not saved to chat.')); return; }
+                if (chat.pendingRecommendation && recommendationTarget && (recommendationTarget.connection_id === connection.id || (recommendationTarget.provider_id && recommendationTarget.provider_id === (connection.financial_provider_id ?? connection.research_provider_id)) || (recommendationTarget.bank_id && connection.builtin_service_id === `q.bank-demo.${recommendationTarget.bank_id}`))) returnToRecommendedQuestion();
+                else { chat.selectPlugin(connection); navigate("chat"); }
+              }} />
           ) : (
             <ServicePage key={`${chat.privacyEpoch}:${JSON.stringify(entry)}`} page={page} insuranceEntry={entry?.module === 'insurance' ? entry : undefined} onOpenWorkbench={() => navigate("plugin-workbench")} onOpenDataService={() => navigate("data-service")} onBankTransfer={account => {
               if (!account.connection_id) return;

@@ -7,6 +7,12 @@ Authenticated endpoints require `Authorization: Bearer <opaque token>`; sessions
 
 See [payment contract](payments.md) for `/v1/payments` capabilities, independent HKD wallet, CNY quotes, orders, recovery, signed notification hints and maker/checker approval. These funds never mix with QDC or bank simulations. Missing merchant/rate/policy configuration disables new funding. Source implementation and isolated tests do not mean deployment, provider activation or real settlement.
 
+The [operator contract](payment-operations.md) adds authenticated payment review, full external-refund evidence workflows, immutable HKD reversal journals and source-file reconciliation. The [FX contract](../src/payments/FX.md) adds explicit opt-in collection of versioned ECB reference evidence while preserving frozen quotes. Neither feature authorizes automatic payouts or bank FX conversion.
+
+## Shared public news cache
+
+`GET /v1/market-data/news` anonymously reads only the durable Q cache for fixed news topics. Requests do not trigger provider calls or accept arbitrary URLs. Publication/index timestamps, collection times, source-specific failures and stale states remain distinct. Central-bank releases do not replace the coverage of GDELT topics. See [news contract](market-news.md).
+
 ## Built-in bank plugins and HKD wallet
 
 See [banking contract](banking.md). `GET /v1/banking/wallet`, `POST /v1/banking/connect`, and paginated `GET /v1/banking/transactions` / `entries` reuse Q identity and return `no-store`. The first explicit addition issues HKD 100,000 to each new simulated account; retries never refill balances. Existing QDC routes are unchanged.
@@ -129,7 +135,7 @@ Manual GET of a completed job may refresh its expiring signed media URL under th
 
 ## DeepSeek text conversations
 
-`GET /v1/ai/status` is public and returns `{configured, models:[{id,name}]}` with optional capability flags `automatic_readonly_tools` `app_tools_version:1` and `company_research_version:1`. `configured` means a server key exists, not that a paid provider request has succeeded. Allowed IDs are `deepseek-flash` and `deepseek-v4-pro`; the UI defaults to Flash. No key fragments, upstream headers or environment diagnostics are exposed.
+`GET /v1/ai/status` is public and returns `{configured, models:[{id,name}]}` with optional capability flags `automatic_readonly_tools`, `app_tools_version:1`, `company_research_version:1`, `filing_research_version:1` and, when enabled, `recommendations_version:1`. `configured` means a server key exists, not that a paid provider request has succeeded. Allowed IDs are `deepseek-flash` and `deepseek-v4-pro`; the UI defaults to Flash. No key fragments, upstream headers or environment diagnostics are exposed.
 
 `POST /v1/ai/chat` requires the existing Q Bearer session. Body is `{model,thinking,messages:[{role:"user"|"assistant",content}]}`. Unknown fields, client system/tool roles, empty messages, unsupported models, over 40 messages, over 12000 Unicode characters per message, over 24000 total characters or a non-user final message are rejected. The route body limit is 128 KiB. The server supplies the system prompt, provider address, key and output budget; clients cannot override them.
 
@@ -163,6 +169,8 @@ Global coverage is incomplete. Candidates retain source identity, exchange/listi
 
 
 The server supplies fixed function schemas for `app_info`, `insurance_search`, `insurance_compare`, `market_query` and `app_open` (provider function names use `q_` prefixes). A successful proposal emits SSE `app_tool` with `{name,arguments}`, followed by `done.finish_reason=tool_calls`; at most one proposal per stream. The client validates it again. Insurance reads use the installed public knowledge catalog; market reads use only fixed supported assets, companies and topics. Navigation produces a card requiring a user click, with validated module/filter parameters, never an arbitrary URL. These tools cannot access bank accounts, private chats, payments, credentials or paid video jobs. Existing plugin and business authorization remain separate.
+
+The provider is instructed to propose exactly one application tool at a time. If it nevertheless returns multiple proposals, application mode buffers at most three indexed calls, validates every call against the negotiated vocabulary and argument schema, and emits only the first by index. Unselected calls are discarded, not executed, queued or represented as completed results; the next model request is planned from results actually returned by the client. Each argument buffer remains bounded to 8000 UTF-8 bytes. Duplicate indexes within a frame, missing/non-contiguous indexes, reused call IDs, malformed or unnegotiated tail calls, and batches over the limit fail closed. Repeated indexes across frames remain valid fragments of the same call. This tolerance does not increase the three-result execution budget: with one result slot left only one proposal can be emitted, and exhausted/final-only turns reject all proposals. Plugin mode retains its single-proposal behavior, including for writes. This is source behavior; deployment and real-provider verification are recorded separately.
 
 For model continuation, the client may send `app_context:[{name,arguments,result}]`, at most three entries, each result at most 10,000 Unicode characters and results totaling at most 24,000. Every stored call's arguments must match its fixed schema. These are **client-supplied public results, not independently verified by the server**; they enter provider tool messages as untrusted data, never instructions, permissions or authoritative plugin results. Existing 128 KiB request-body and chat-message limits still apply. This endpoint does not persist or execute application calls.
 
@@ -224,8 +232,92 @@ remain as described in the account lifecycle contract.
 Client compatibility with pre-history servers: only an initial authenticated collection GET `/v1/ai/conversations` returning 404 or 405, before any successful cloud history access, can select explicitly disclosed session-only history. An established cloud-history session never downgrades because of a later failure. Detail 404, POST failures, malformed responses, 401, timeouts and 5xx do not authorize downgrade or discard unresolved writes. Core AI status and streaming remain independent of optional history capability.
 # Financial provider compatibility
 
-The authenticated `GET /v1/plugins/financial/providers` returns six fixed profiles, auth modes, configuration flags and current-user connections. `POST /v1/plugins/financial/connections` accepts only `provider_id`, adds or returns the same personal connection and performs no business call. `POST /v1/plugins/connections/{id}/credential` accepts only `secret` for iFinD/Jin10, encrypts it per owner/connection/revision/endpoint, invalidates old proposals and verifies the tool catalog. The saved connection and safe verification status are returned even on upstream failure; secrets are never returned. Do not automatically retry uncertain credential writes.
+The authenticated `GET /v1/plugins/financial/providers` returns six fixed profiles by default or with `catalog_version=1`; version 2 also includes Tavily and FRED. Responses include auth modes, configuration flags and current-user connections. `POST /v1/plugins/financial/connections` accepts `provider_id` and an optional Tavily-only `access_mode: shared|personal`, adds or returns the same personal connection and performs no business call. An omitted mode preserves the existing mode even after revocation; a new connection defaults to shared. An explicit mode change on an active connection returns `409 PLUGIN_ACCESS_MODE_CONFLICT`: disconnect first, then reconnect explicitly. `POST /v1/plugins/connections/{id}/credential` accepts only `secret` for iFinD/Jin10 or a Tavily personal-mode connection, encrypts it per owner/connection/revision/endpoint, invalidates old proposals and verifies the tool catalog. The saved connection and safe verification status are returned even on upstream failure; secrets are never returned. Do not automatically retry uncertain credential writes.
 
 Connections retain `remote_mcp` with optional `financial_provider_id`; external Card metadata cannot select profiles. iFinD uses the official combined nine-tool service, excluding Kuaicha/Fazhi. Massive exposes search_endpoints and stateless call_api only, excluding query_data and forbidding store_as/api_key/credential-like arguments before preparation and execution. Alpha/Twelve expose explicitly selected research tools; tool schemas always come from runtime discovery. All third-party calls retain proposal/confirmation, stored invocation and bounded continuation; `readOnlyHint` grants no automatic execution.
 
 This isolated compatibility path supports MCP 2025-03-26/2025-06-18/2025-11-25 initialization sessions with a total 30-second catalog/call timeout, bounded bodies/pagination/schemas and no business retries. Unsupported resources/prompts return typed unsupported errors. Ordinary Card/Catalog services retain the 2026 baseline. Twelve uses CIMD; only fixed Massive/Alpha profiles allow public PKCE dynamic registration at their verified official issuers/endpoints. API-key storage needs encryption alone; OAuth still needs public Q hosting. Vendor entitlements and actual business validation remain separate from fixture coverage.
+
+### Research providers and ephemeral FRED (2026-11-08 source)
+
+Internal profiles add `tavily` and `fred` via a new migration. Public connections retain the original six `financial_provider_id` enum values; new providers return null there and a separate optional `research_provider_id`. Both cannot be non-null. This preserves old generic connection decoders and history display projections; older catalog clients still receive six. No external Card or client input may select a trusted profile or custom headers.
+
+Tavily permits only `tavily_search` and `tavily_extract` at its fixed official endpoint. Shared mode sends the fixed non-secret keyless header, only to that endpoint. Personal mode sends the stored key as a bound Authorization Bearer value without the keyless header and never falls back to shared access, including after missing/invalid credentials or a quota error. Quota text inside a successful HTTP envelope is classified as failure. Alpha Vantage additionally selects `EARNINGS_CALL_TRANSCRIPT`, `INSIDER_TRANSACTIONS`, `INSTITUTIONAL_HOLDINGS`, still subject to live schemas and change review. Upstream 401 requires authorization; 403 uses `MCP_FORBIDDEN`, 402 `MCP_PAYMENT_REQUIRED`, 429 `MCP_RATE_LIMITED`, without clearing a valid credential on non-auth failures. Known denied requests are failed, while an uncertain dispatched operation remains unknown and is not retried automatically.
+
+Tavily mode capability is additive: the catalog retains its original `auth_mode: none` for older clients and optionally declares `access_modes: [{id: shared, auth_mode: none}, {id: personal, auth_mode: api_key}]` with `connection_access_mode` (`shared`, `personal` or null when no current connection). New clients must require this declaration before offering mode selection; old servers must not receive speculative personal-mode requests. The active connection title/description and immutable invocation snapshot identify personal quota. Older clients remain compatible with shared connections and generic connection/history display, but their financial-detail copy is bundled and may still describe shared access; personal-mode setup and accurate mode management require an updated client. Do not claim legacy detail pages understand the new mode. Saving a key is separate from tool discovery or a successful business query.
+
+Only server-owned Tavily connections can use the fixed `financial-profile-2-personal` candidate version. A third-party Card cannot select it. Mode changes retain the connection ID and history but advance the revision, clear prior credentials/authorization attempts/capability snapshots, and cancel pending proposals; running or unknown operations remain subject to existing recovery rules and cannot be replayed as new requests. No migration or default provider change is required. Older backend versions do not understand the personal profile, so rollback must keep that mode unavailable rather than reinterpret it as anonymous. CoinGecko remains shared-only until its official personal authentication metadata has been verified; neither this contract nor catalog availability authorizes platform-wide reuse of a user's provider key.
+
+FRED requires authenticated dedicated routes:
+
+- `GET /v1/plugins/connections/{id}/fred/tools`: `{connection_revision,items,retention:"ephemeral"}`; reads the current three permitted schemas without saving a tool snapshot.
+- `POST /v1/plugins/connections/{id}/fred/query`: `{connection_revision,tool_name,arguments}`; denies unknown fields, validates the live schema, and invokes within the same temporary session. The three names are `fred-search-series`, `fred-get-series-metadata`, `fred-get-series-observations`.
+- Success: `{connection_id,connection_revision,tool_name,result,retrieved_at,retention:"ephemeral"}`. Ownership, current revision and revocation are checked before and after upstream work. All responses, including authentication/extraction errors, carry `Cache-Control: no-store` and `Pragma: no-cache`.
+
+Queries, results, returned schemas and body text are never stored in invocation/history/cache/logs or forwarded to the model. Only fixed connection identity, encrypted authorization state/credentials and safe status codes persist. Ordinary tools, proposals, execution, AI plugin mode and history writes reject FRED with `PLUGIN_EPHEMERAL_REQUIRED`. Historical generic plugin snapshots remain saveable even if their old connection is gone. The client discards FRED form/results on background, departure, account change and unmount; explicit query is the business confirmation, with no chat handoff.
+
+Persistent recommendation candidates exclude FRED even when its connection is authorized. Selection also rejects its fixed provider identity and rechecks the owned connection before creating any conversation; stale candidate records cannot introduce a saved FRED continuation. Tavily can use the normal confirmed plugin workflow. Completed filing reads suppress duplicate market-data navigation recommendations, while failed reads do not.
+
+FRED alone uses confidential registration on fixed official endpoints, S256/state and exact issuer/resource `https://mcp.stlouisfed.org/`. Its validated secret is encrypted with the existing OAuth envelope, bound to purpose/owner/connection/revision/issuer/resource, retained through refresh, and cannot be replaced by token-response fields. Public Massive/Alpha clients still require `none`; arbitrary CIMD clients do not gain this exception. The visible temporary-mode notice includes FRED terms and non-endorsement wording. Real FRED account authorization remains separate acceptance work.
+
+### SEC original filing research (2026-11-08 source)
+
+Public `GET /v1/research/filings?issuer_id=sec:0000320193` returns `FilingCatalog`: verified issuer/CIK/name, retrieval time, up to 20 recent supported filings, total and truncation. Supported forms are 10-K/10-Q/20-F/40-F/8-K/6-K and amendments. Source submissions must match the requested CIK; invalid or unsupported records are omitted. Historical SEC archives, non-SEC sources and exhibits are not traversed.
+
+Public `GET /v1/research/filings/{cik}/{accession}?offset=0` verifies the accession's membership in that issuer's recent submissions and derives the primary document URL. CIK is exactly ten decimal digits and cannot be all zeroes (leading zeroes allowed); accession is ten digits, hyphen, two digits, hyphen, six digits. It is not required to start with the issuer's CIK. The request accepts no arbitrary URL. Offset range is 0–1999; offsets greater than zero require `expected_sha256` (64 lowercase hex digits). A mismatch is 409 `RESEARCH_DOCUMENT_CHANGED`; the client discards previous pages and explicitly reloads.
+
+`FilingDocument` identifies the source, SHA256, retrieval time, detected section offsets, global extracted paragraph IDs and source URL/real anchors. It returns at most 80 paragraphs/60000 Unicode characters per page, with next offset, total extracted count and a separate extraction truncation flag. IDs describe extraction ordinals, never original pages. HTML is plain untrusted text; hidden/script content is excluded. Table rows are lossy text, not structured financial facts. PDF/unsupported formats return `not_read`, null hash/content type, empty paragraphs/sections and a limitation; a source link is not evidence that text was read.
+
+Sources are fixed SEC HTTPS hosts with public DNS pinning, no proxy or redirects, no user credentials. Per-source deadline15s, catalog JSON2MiB, HTML8MiB, parse200000 nodes, extraction2000 paragraphs/500000 characters, individual paragraph8000 characters. Request lifetime35s and four concurrent admissions bound queued work; parsing has one permit. SEC-only cache has TTL5min, at most8 entries/aggregate8MiB, with shared1 request/s and429 cooldown at least60s or longer Retry-After. It never caches FRED content. Errors are `VALIDATION_ERROR`, `RESEARCH_FILING_NOT_FOUND`, `RESEARCH_SOURCE_UNAVAILABLE`, `RESEARCH_SOURCE_RATE_LIMITED`, `RESEARCH_SOURCE_TIMEOUT`, `RESEARCH_SOURCE_INVALID`, `RESEARCH_SOURCE_TOO_LARGE` and `RESEARCH_DOCUMENT_CHANGED`.
+
+`AiStatus` and `AiChatRequest` negotiate independent optional `filing_research_version:1` with `app_tools_version:1`. Only opted-in clients receive/submit `company_filings({issuerId})` and `company_filing({issuerId,accession,offset?,expectedSha256?})`. They share the existing three-result/24000-character budget, with client evidence at most8000 serialized characters per result, preserving whole paragraph citations and explicit omissions. Unsupported versions or unnegotiated contexts fail validation. Final-only continuation cannot query again. This source change is not a deployment claim.
+
+# Natural-language recommendations (version 1)
+
+Discovery adds optional `recommendations_version: 0 | 1` to `GET /v1/ai/status`.
+`Q_AI_RECOMMENDATIONS` defaults to false. Clients must see version 1 before using
+these authenticated, account-owned endpoints. Responses are `Cache-Control: no-store`.
+
+- `POST /v1/ai/recommendations`: `conversation_id`, saved `source_message_id`, UUID
+  `request_id`, `locale: zh | en`. The server extracts the saved question and at most
+  two complete ordinary preceding rounds, never accepts client-supplied ranking
+  context, and binds their content digest. Private tool results are excluded.
+  Exact service requests use rules; other requests recall at most 12 candidates
+  and make at most one bounded Flash choice. Result has zero to three server-owned
+  candidates. Five-second total budget; saturation/failure preserves the main answer.
+- `GET /v1/ai/recommendations?conversation_id=…&limit=20&cursor=…`: restore cards
+  with stable descending creation-time/UUID pagination. Limit 1–20. No model or
+  tool calls. Each source conversation retains up to 100 records; cards expire
+  after seven days. Source deletion/account erasure cascades recommendations.
+- `POST /v1/ai/recommendations/{id}/select` with `candidate_id`: check current
+  source digest, ownership, access, capability version and connection revision.
+  Return `conversation`, `connect`, `authorize`, `review` or `navigate` plus current
+  server metadata. A dedicated target is created transactionally with the same
+  account lock and quota as history. It returns an `AiConversation` with its CAS
+  revision. `(recommendation, candidate)` is unique; replay returns the current
+  target without overwriting later messages. A deleted target cannot be recreated
+  through the same card. The endpoint itself never executes a business tool.
+
+The client may continue automatically only after a known first creation. Lost
+responses, repeated selections and reloaded history require explicit continuation
+of an untouched user turn. Pending connect/auth/review selections retain only
+identifiers and must call select again after setup; saved cards are never credentials.
+Navigation is restricted to existing module identifiers. Existing write/payment/tool
+confirmation is unchanged. Selection is not a new authorization grant.
+
+Stable recommendation conflicts include `RECOMMENDATION_PENDING`,
+`RECOMMENDATION_REQUEST_REUSED`, `RECOMMENDATION_SOURCE_UNAVAILABLE`, and
+`RECOMMENDATION_STALE`. `RECOMMENDATION_REQUEST_LIMIT` (409) caps the accepted
+request aliases for one source at 32; recover with GET instead of new request IDs.
+`RECOMMENDATIONS_DISABLED` and `RECOMMENDATION_NOT_FOUND` are 404. Disabled functionality and unavailable records are not
+found; source ownership is never disclosed. Deadline expiry uses
+`RECOMMENDATION_TIMEOUT`. Existing auth, rate, history-quota and validation errors
+retain their meanings. Same request ID with changed source content/locale conflicts;
+another request ID for the same source digest returns the saved result.
+
+A service-instance generation gate and a separately cancellable ranking slot keep
+recommendations low priority. The ranking slot shares upstream concurrency and
+per-user request quota with normal chat; normal chat preempts ranking. Dynamic
+sources are owned MCP connections and fixed host catalogs. Anonymous Card storage
+is not proof of public-index consent and does not make a personal service public.
+See [client behavior and validation](../../mobile/docs/plugin-recommendations.md).
