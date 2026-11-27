@@ -55,10 +55,18 @@ function ResultRecords({ report, preview }: { report: MarketReport; preview: (li
     {report.records.slice(0, 20).map(record => <View key={record.id} style={{ gap: 16 }}>
       <Type size={17} weight="600">{record.name} · {record.symbol}</Type>
       <View style={{ gap: 2 }}><Type size={32} weight="600" selectable>{number(record.priceUsd, true)}</Type><Type size={13} muted>{text('报价币种：USD（美元）', 'Quote currency: USD')}</Type></View>
-      {record.change24hPct !== null || record.volume24hUsd !== null || record.marketCapUsd !== null ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 24 }}>
-        <View style={{ gap: 4 }}><Type size={13} muted>{text('24 小时变化', '24-hour change')}</Type><Type selectable weight="500">{record.change24hPct === null ? unavailable : `${record.change24hPct > 0 ? '+' : ''}${number(record.change24hPct)}%`}</Type></View>
-        <View style={{ gap: 4 }}><Type size={13} muted>{text('24 小时成交量 · USD', '24-hour volume · USD')}</Type><Type selectable>{number(record.volume24hUsd, true)}</Type></View>
-        <View style={{ gap: 4 }}><Type size={13} muted>{text('市值 · USD', 'Market cap · USD')}</Type><Type selectable>{number(record.marketCapUsd, true)}</Type></View>
+      {record.windowChangePct !== null && record.windowSpanHours !== null ? <View style={{ gap: 4 }}>
+        <Type size={13} muted>{text(`近 ${record.windowSpanHours} 小时参考变化（按轮次采样跨度计算）`, `Reference change over the last ${record.windowSpanHours} hours (sampled round span)`)}</Type>
+        <Type size={16} weight="500" selectable color={record.windowChangePct > 0 ? undefined : record.windowChangePct < 0 ? colors.danger : undefined}>{record.windowChangePct > 0 ? '+' : ''}{number(record.windowChangePct)}%</Type>
+      </View> : null}
+      {record.samples.length > 1 ? <View style={{ gap: 6 }}>
+        <Type size={13} muted>{text(`轮次采样轨迹（${record.samples.length} 点，从旧到新）`, `Round sample trajectory (${record.samples.length} points, oldest first)`)}</Type>
+        <View style={{ gap: 4 }}>
+          {record.samples.map((sample, index) => <View key={`${sample.asOf}-${index}`} style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+            <Type size={13} selectable>{number(sample.priceUsd, true)}</Type>
+            <Type size={13} muted selectable>{timestamp(sample.asOf, unavailable)}</Type>
+          </View>)}
+        </View>
       </View> : null}
       <Type size={13} muted>{text('源方更新时间：', 'Provider quote time: ')}{timestamp(record.asOf, unavailable)}</Type>
     </View>)}

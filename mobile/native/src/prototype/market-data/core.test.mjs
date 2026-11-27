@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CRYPTO_ASSETS, COMPANIES, MarketDataError, marketSource, marketQueryKey, validateMarketQuery,
-  cryptoReadRequest, parseCryptoReport, parseFilingsReport, parseGdeltReport, parseFedReport, sampleHotspots,
+  CRYPTO_ASSETS, COMPANIES, CRYPTO_TRAJECTORY_OFFSETS, MarketDataError, marketSource, marketQueryKey, validateMarketQuery,
+  cryptoReadRequest, cryptoTrajectoryRequest, attachCryptoTrajectory, parseCryptoReport, parseFilingsReport, parseGdeltReport, parseFedReport, sampleHotspots,
   buildResearchDraft, marketErrorText, marketLimitationText,
 } from './core.ts';
 
@@ -66,10 +66,94 @@ test('crypto reads fixed Ethereum proxies with exactly three read-only RPC metho
     assert.equal(result.source.developmentOnly, false); assert.equal(result.source.id, 'chainlink');
     assert.ok(result.source.referenceUrl.endsWith(`/${asset.toLowerCase()}-usd`));
     assert.equal(result.records[0].symbol, asset); assert.equal(result.records[0].priceUsd, 100.5);
-    for (const key of ['volume24hUsd', 'marketCapUsd', 'change24hPct', 'rank']) assert.equal(result.records[0][key], null);
+    assert.equal(result.records[0].windowChangePct, null); assert.equal(result.records[0].windowSpanHours, null);
+    assert.deepEqual(result.records[0].samples, [{ priceUsd: 100.5, asOf: '2026-10-27T11:59:00.000Z' }]);
     assert.equal(result.asOf, '2026-10-27T11:59:00.000Z'); assert.equal(result.freshness, 'recent');
     assert.ok(result.limitations.includes('onchain_reference_only'));
   }
+});
+
+test('trajectory probes use fixed getRoundData offsets below the latest round, read-only', () => {
+  const latest = 129127208515966887178n;
+  const probes = cryptoTrajectoryRequest(crypto, latest);
+  assert.equal(probes.length, CRYPTO_TRAJECTORY_OFFSETS.length);
+  assert.deepEqual(CRYPTO_TRAJECTORY_OFFSETS, [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 64, 256]);
+  for (let index = 0; index < probes.length; index++) {
+    const probe = probes[index];
+    const expectedRound = latest - BigInt(CRYPTO_TRAJECTORY_OFFSETS[index]);
+    assert.equal(probe.jsonrpc, '2.0'); assert.equal(probe.id, index + 1); assert.equal(probe.method, 'eth_call');
+    assert.deepEqual(probe.params, [{ to: CRYPTO_ASSETS.BTC.proxy, data: `0x9a6fc8f5${expectedRound.toString(16).padStart(64, '0')}` }, 'latest']);
+  }
+  // Low round ids skip impossible probes instead of underflowing.
+  assert.deepEqual(cryptoTrajectoryRequest(crypto, 100n).map(probe => probe.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  assert.deepEqual(cryptoTrajectoryRequest(crypto, 63n).map(probe => probe.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.deepEqual(cryptoTrajectoryRequest(crypto, 33n).map(probe => probe.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+  assert.deepEqual(cryptoTrajectoryRequest(crypto, 32n).map(probe => probe.id), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  assert.equal(cryptoTrajectoryRequest(crypto, 1n).length, 0);
+  for (const bad of [0n, -1n, 1n << 80n, (1n << 80n) + 1n]) assert.throws(() => cryptoTrajectoryRequest(crypto, bad), error => error.code === 'invalid_data');
+});
+
+function trajectoryBatch(latest, overrides = new Map()) {
+  return cryptoTrajectoryRequest(crypto, latest).map(probe => {
+    const override = overrides.get(probe.id);
+    if (override) return override;
+    const requested = latest - BigInt(CRYPTO_TRAJECTORY_OFFSETS[probe.id - 1]);
+    // Spacing mirrors a 1-hour heartbeat feed: each offset covers roughly its offset in hours.
+    const seconds = BigInt(Math.floor(Date.parse(now) / 1000)) - BigInt(CRYPTO_TRAJECTORY_OFFSETS[probe.id - 1]) * 3600n;
+    return { jsonrpc: '2.0', id: probe.id, result: `0x${[requested, 9900000000n, seconds, seconds, requested].map(word).join('')}` };
+  });
+}
+
+test('trajectory sampling keeps real rounds, marks partial samples and computes a bounded window change', () => {
+  const latest = 129127208515966887178n;
+  const report = parseCryptoReport(coin({ roundId: latest, updatedAt: BigInt(Date.parse(now) / 1000), answer: 10050000000n }).reverse(), crypto, now);
+  // One probe returns a JSON-RPC error (absent round) and must stay absent without failing the batch.
+  const overrides = new Map([[5, { jsonrpc: '2.0', id: 5, error: { code: -32000, message: 'round absent' } }]]);
+  const enriched = attachCryptoTrajectory(report, trajectoryBatch(latest, overrides), latest);
+  const record = enriched.records[0];
+  assert.equal(record.samples.length, 12); // latest + 11 present probes; the absent one is skipped
+  assert.ok(enriched.limitations.includes('sampled_trajectory_partial'));
+  // Samples are ordered oldest to newest; the baseline nearest 24h is the offset-24 probe (99 USD vs latest 100.5).
+  assert.ok(Date.parse(record.samples[0].asOf) <= Date.parse(record.samples[record.samples.length - 1].asOf));
+  assert.equal(record.windowSpanHours, 24);
+  assert.equal(record.windowChangePct, ((100.5 - 99) / 99 * 100).toFixed(2) * 1);
+  // Full success: no partial limitation.
+  const full = attachCryptoTrajectory(report, trajectoryBatch(latest), latest);
+  assert.ok(!full.limitations.includes('sampled_trajectory_partial'));
+  assert.equal(full.records[0].samples.length, 13);
+  // No baseline in range: 12-36h band empty keeps null, not a fabricated change.
+  const near = attachCryptoTrajectory(report, trajectoryBatch(latest).map(row => {
+    const requested = latest - BigInt(CRYPTO_TRAJECTORY_OFFSETS[row.id - 1]);
+    const seconds = BigInt(Math.floor(Date.parse(now) / 1000)) - BigInt(row.id) * 60n;
+    return { jsonrpc: '2.0', id: row.id, result: `0x${[requested, 9900000000n, seconds, seconds, requested].map(word).join('')}` };
+  }), latest);
+  assert.equal(near.records[0].windowChangePct, null); assert.equal(near.records[0].windowSpanHours, null);
+});
+
+test('trajectory rounds must match the requested id, stay positive and precede the latest round', () => {
+  const latest = 129127208515966887178n;
+  const report = parseCryptoReport(coin({ roundId: latest, updatedAt: BigInt(Date.parse(now) / 1000), answer: 10050000000n }).reverse(), crypto, now);
+  // Wrong round id returned for a probe.
+  const mismatch = trajectoryBatch(latest).map(row => {
+    const requested = latest - BigInt(CRYPTO_TRAJECTORY_OFFSETS[row.id - 1]);
+    return { jsonrpc: '2.0', id: row.id, result: `0x${[requested + 1n, 9900000000n, 1n, 1n, requested + 1n].map(word).join('')}` };
+  });
+  invalid(() => attachCryptoTrajectory(report, mismatch, latest));
+  // A probe whose timestamp is at or after the latest round's time.
+  const future = trajectoryBatch(latest).map((row, index) => index === 0
+    ? { jsonrpc: '2.0', id: row.id, result: `0x${[latest - 1n, 9900000000n, BigInt(Date.parse(now) / 1000), BigInt(Date.parse(now) / 1000), latest - 1n].map(word).join('')}` }
+    : row);
+  invalid(() => attachCryptoTrajectory(report, future, latest));
+  // Zero or negative price, and malformed result encodings.
+  const zeroPrice = trajectoryBatch(latest).map((row, index) => index === 0
+    ? { jsonrpc: '2.0', id: row.id, result: `0x${[latest - 1n, 0n, 1n, 1n, latest - 1n].map(word).join('')}` }
+    : row);
+  invalid(() => attachCryptoTrajectory(report, zeroPrice, latest));
+  for (const shape of [[], null, trajectoryBatch(latest).slice(1), trajectoryBatch(latest).map(row => ({ ...row, result: '0x00' }))]) {
+    invalid(() => attachCryptoTrajectory(report, shape, latest));
+  }
+  // A base report that already lost its latest-round sample shape is rejected.
+  invalid(() => attachCryptoTrajectory({ ...report, records: [{ ...report.records[0], samples: [] }] }, trajectoryBatch(latest), latest));
 });
 
 test('crypto validates JSON-RPC batch identity, chain, decimals and exact ABI shape', () => {
@@ -79,6 +163,10 @@ test('crypto validates JSON-RPC batch identity, chain, decimals and exact ABI sh
   }
   variants.push({ id: 'btc-bitcoin', symbol: 'BTC', quotes: { USD: { price: 123 } } });
   for (const value of variants) invalid(() => parseCryptoReport(value, crypto, now));
+});
+
+test('crypto prices above the bounded reference cap are rejected', () => {
+  invalid(() => parseCryptoReport(coin({ answer: 100_000_000_000_000_000n }).reverse(), crypto, now));
 });
 
 test('crypto rejects invalid prices, incomplete rounds, absent and future times', () => {
@@ -201,6 +289,8 @@ test('research drafts use readable bilingual fields for crypto, filings and news
     assert.ok(draft.includes(locale === 'zh' ? '事实、推断和不确定性' : 'facts, inference and uncertainty'));
     if (report.kind === 'crypto') {
       assert.ok(draft.includes('Bitcoin')); assert.ok(draft.includes('BTC')); assert.ok(draft.includes('100.5 USD')); assert.ok(!draft.includes('24-hour change:')); assert.ok(!draft.includes('24 小时涨跌:'));
+      // A single latest-round sample carries no trajectory line; it appears only with history probes attached.
+      assert.ok(!draft.includes('轮次采样轨迹')); assert.ok(!draft.includes('Round sample trajectory'));
       assert.ok(draft.includes('2026-10-27 11:59:00 UTC'));
       assert.ok(draft.includes(locale === 'zh' ? '1 小时心跳' : '1-hour heartbeat'));
     } else if (report.kind === 'filings') {
@@ -225,7 +315,7 @@ test('research drafts retain reference-price limitations and original stale sour
     assert.ok(old.includes(locale === 'zh' ? '旧结果或需刷新' : 'older or needing refresh'));
     assert.ok(old.includes(locale === 'zh' ? '不保证资料反映当前情况或实时状态' : 'does not measure a specific delay or guarantee current, real-time information'));
     assert.ok(old.includes('Alchemy public Ethereum RPC'));
-    assert.ok(old.includes(locale === 'zh' ? '仅提供价格与更新时间' : 'Only price and update time'));
+    assert.ok(old.includes(locale === 'zh' ? '不含成交量或市值' : 'no volume or market cap'));
     assert.ok(old.includes(stale.source.referenceUrl));
     assert.doesNotMatch(old, /24 小时涨跌:|24-hour change:|marketCapUsd|volume24hUsd/);
   }
