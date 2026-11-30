@@ -57,6 +57,20 @@ jobs:
           EXPO_PUBLIC_API_URL: ${{ inputs.api_url }}
         run: npx expo prebuild --platform android --no-install
 
+      # RN 0.88's gradle-plugin declares the foojay resolver, which fails to
+      # resolve on some runners. We install JDK 17 ourselves, so drop it.
+      - name: Strip unused foojay plugin
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path('mobile/node_modules/@react-native/gradle-plugin/settings.gradle.kts')
+          text = p.read_text()
+          text = re.sub(r'(?m)^.*foojay-resolver-convention.*$\n?', '', text)
+          p.write_text(text)
+          print('foojay line removed:', 'foojay' not in text)
+          PY
+
       - name: Configure release signing
         working-directory: mobile/android
         env:
