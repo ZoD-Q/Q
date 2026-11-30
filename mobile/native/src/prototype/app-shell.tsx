@@ -13,7 +13,6 @@ import {
   Layers3,
   Menu,
   PanelLeftClose,
-  ShieldCheck,
   SquarePen,
   TrendingUp,
   Wallet,
@@ -45,7 +44,6 @@ const serviceNavigation: {
   { id: "plugins", zh: "插件", en: "Plugins", icon: Layers3 },
   { id: "market-data", zh: "金融数据", en: "Financial data", icon: TrendingUp },
   { id: "plugin-workbench", zh: "插件工作台", en: "Plugin workbench", icon: Code2 },
-  { id: "insurance", zh: "保险", en: "Insurance", icon: ShieldCheck },
   { id: "finance", zh: "理财", en: "Financial services", icon: TrendingUp },
   { id: "wallet", zh: "钱包", en: "Wallet", icon: Wallet },
 ];

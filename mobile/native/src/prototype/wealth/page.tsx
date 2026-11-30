@@ -3,25 +3,37 @@ import { ActivityIndicator, Linking, Pressable, ScrollView, View } from 'react-n
 import { fetch as expoFetch } from 'expo/fetch';
 import {
   Activity,
+  ArrowUpRight,
   BarChart3,
-  BookOpen,
-  CheckCircle2,
   Clock,
   ExternalLink,
   GitCompareArrows,
+  Landmark,
   Newspaper,
   RefreshCw,
   Search,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Star,
   TrendingUp,
   type LucideIcon,
 } from 'lucide-react-native';
-import { Action, Divider, Input, Page, Row, Sheet, Surface, Tag, Type, useDesign } from '../design';
+import { Action, Choice, Divider, Input, Page, Row, Sheet, Surface, Tag, Type, useDesign } from '../design';
 import { selectionFeedback } from '../motion';
+import { useQAccount } from '../account/account-state';
+import { useFinancialPreview } from '../services/preview-state';
 import { FinanceAdPlacement, FinanceAdSettings } from '../finance-ads';
-import { findListings, reviewedOn, trustedSource, type Listing } from '../financial-catalog/catalog';
+import { findListings, listings, reviewedOn, trustedSource, type Copy as CatalogCopy, type Listing } from '../financial-catalog/catalog';
+import {
+  findInsurance,
+  groups as insuranceGroups,
+  insuranceTypes,
+  sources as insuranceSources,
+  type Copy as InsuranceCopy,
+  type InsuranceType,
+} from '../insurance/catalog';
+import type { InsuranceEntry } from '../insurance/page';
 import {
   buildFlashAnalysisDraft,
   buildFundAnalysisDraft,
@@ -31,7 +43,6 @@ import {
   formatPctOrUnclear,
   formatVolumeHandsOrUnclear,
   unclearLabel,
-  type CleanseReport,
   type FinancialFlashItem,
   type FundSnapshot,
   type IndexSnapshot,
@@ -53,7 +64,7 @@ import {
 } from './client';
 import { FundNavChart, StockKlineChart } from './kline-chart';
 
-type SectionId = 'kline' | 'fund' | 'flash' | 'directory';
+export type WealthSectionId = 'stock' | 'fund' | 'insurance' | 'flash';
 type FlashFilter = 'all' | 'cls_telegraph' | 'szse_notice' | 'sse_notice';
 
 const PERIOD_OPTIONS: readonly { id: KlinePeriod; zh: string; en: string }[] = [
@@ -68,6 +79,7 @@ const PERIOD_OPTIONS: readonly { id: KlinePeriod; zh: string; en: string }[] = [
 ];
 
 const ZOOM_OPTIONS = [30, 60, 90] as const;
+const CORE_INSURANCE_GROUP_IDS = ['health', 'accident', 'life', 'motor', 'home'] as const;
 
 function trendColor(value: number | null, theme: 'warm' | 'light' | 'dark', fallback: string): string {
   if (value === null || value === 0) return fallback;
@@ -145,23 +157,28 @@ function MetricCell({ label, value, valueColor }: { label: string; value: string
 
 export function WealthWorkbenchPage({
   active = true,
+  initialSection = 'stock',
+  insuranceEntry,
   onAnalyze,
 }: {
   active?: boolean;
+  initialSection?: WealthSectionId;
+  insuranceEntry?: InsuranceEntry;
   onAnalyze?: (draft: string, conversationId?: string, signal?: AbortSignal) => Promise<boolean>;
 }) {
   const { colors, theme, text, locale, phone, notify } = useDesign();
+  const account = useQAccount();
+  const { savedListings, setSavedListings } = useFinancialPreview();
   const u = unclearLabel(locale);
 
-  const [section, setSection] = useState<SectionId>('kline');
+  const [section, setSection] = useState<WealthSectionId>(initialSection);
   const [adSettings, setAdSettings] = useState(false);
-  const [cleanseSheetOpen, setCleanseSheetOpen] = useState(false);
   const [outboundLink, setOutboundLink] = useState<{ title: string; url: string } | null>(null);
   const [linkError, setLinkError] = useState(false);
 
   // Market Indices state
   const [indices, setIndices] = useState<IndexSnapshot[]>([]);
-  const [indicesReport, setIndicesReport] = useState<CleanseReport | null>(null);
+  const [indicesFetchedAt, setIndicesFetchedAt] = useState<string | null>(null);
   const [indicesLoading, setIndicesLoading] = useState(false);
 
   // Stock & K-line state
@@ -176,13 +193,11 @@ export function WealthWorkbenchPage({
   const [stockLoading, setStockLoading] = useState(false);
   const [stockError, setStockError] = useState<string | null>(null);
   const [watchlistStocks, setWatchlistStocks] = useState<string[]>(['1.600519', '1.510300', '1.000001']);
-
-  // Asset search state
   const [stockSearchText, setStockSearchText] = useState('');
   const [stockSearchResults, setStockSearchResults] = useState<SearchAssetItem[]>([]);
   const [stockSearching, setStockSearching] = useState(false);
 
-  // Tiantian Fund state
+  // Fund state (structured fund + original public finance catalog)
   const [selectedFundCode, setSelectedFundCode] = useState<string>(PRESET_FUNDS[0].code);
   const [fund, setFund] = useState<FundSnapshot | null>(null);
   const [fundLoading, setFundLoading] = useState(false);
@@ -194,6 +209,28 @@ export function WealthWorkbenchPage({
   const [fundSearchResults, setFundSearchResults] = useState<SearchAssetItem[]>([]);
   const [fundSearching, setFundSearching] = useState(false);
 
+  // Original finance catalog state (preserved)
+  const [catalogQuery, setCatalogQuery] = useState('');
+  const [catalogSavedOnly, setCatalogSavedOnly] = useState(false);
+  const [catalogSelected, setCatalogSelected] = useState<Listing | null>(null);
+  const [catalogComparison, setCatalogComparison] = useState<string[]>([]);
+  const [catalogComparing, setCatalogComparing] = useState(false);
+  const [catalogChecks, setCatalogChecks] = useState<string[]>([]);
+
+  // Insurance state (moved into Wealth & streamlined)
+  const [insQuery, setInsQuery] = useState(insuranceEntry?.query ?? '');
+  const [insGroup, setInsGroup] = useState(insuranceEntry?.group ?? 'all');
+  const [insShowAllGroups, setInsShowAllGroups] = useState(
+    Boolean(insuranceEntry?.group && !CORE_INSURANCE_GROUP_IDS.includes(insuranceEntry.group as (typeof CORE_INSURANCE_GROUP_IDS)[number])),
+  );
+  const [insSelected, setInsSelected] = useState<InsuranceType | null>(
+    insuranceEntry?.insuranceIds?.length === 1
+      ? insuranceTypes.find(item => item.id === insuranceEntry.insuranceIds![0]) ?? null
+      : null,
+  );
+  const [insComparison, setInsComparison] = useState<string[]>(insuranceEntry?.insuranceIds ?? []);
+  const [insComparing, setInsComparing] = useState((insuranceEntry?.insuranceIds?.length ?? 0) >= 2);
+
   // Financial Flashes state
   const [flashes, setFlashes] = useState<FlashFeedOutcome | null>(null);
   const [flashLoading, setFlashLoading] = useState(false);
@@ -202,21 +239,20 @@ export function WealthWorkbenchPage({
   const [importantOnly, setImportantOnly] = useState(false);
   const [flashKeyword, setFlashKeyword] = useState('');
 
-  // Directory fallback state
-  const [dirQuery, setDirQuery] = useState('');
-  const [dirSelected, setDirSelected] = useState<Listing | null>(null);
-
   const [handoffBusy, setHandoffBusy] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+
+  const labelCatalog = (pair: CatalogCopy) => text(pair[0], pair[1]);
+  const labelIns = (pair: InsuranceCopy) => text(pair[0], pair[1]);
 
   const loadIndices = useCallback(async (force = false) => {
     setIndicesLoading(true);
     try {
       const res = await fetchMarketIndices({ transport: expoFetch, force });
       setIndices(res.items);
-      setIndicesReport(res.report);
+      setIndicesFetchedAt(res.report.fetchedAtMinute);
     } catch {
-      // Keep existing indices if available
+      // Keep previous snapshot on transient failure
     } finally {
       setIndicesLoading(false);
     }
@@ -310,7 +346,7 @@ export function WealthWorkbenchPage({
       else setFundSearchResults(items);
       if (!items.length) notify(text('未找到匹配的标的，请尝试代码或简称。', 'No matching asset found.'));
     } catch {
-      notify(text('搜索请求暂不可用，请稍后重试。', 'Search is temporarily unavailable.'));
+      notify(text('搜索暂不可用，请稍后重试。', 'Search is temporarily unavailable.'));
     } finally {
       if (mode === 'stock') setStockSearching(false);
       else setFundSearching(false);
@@ -346,15 +382,42 @@ export function WealthWorkbenchPage({
     });
   };
 
-  const allReports: CleanseReport[] = [
-    ...(indicesReport ? [indicesReport] : []),
-    ...(quote?.report ? [quote.report] : []),
-    ...(kline?.report ? [kline.report] : []),
-    ...(fund?.report ? [fund.report] : []),
-    ...(flashes?.reports ?? []),
-  ];
+  const toggleCatalogComparison = (id: string) => {
+    setCatalogComparison(curr => curr.includes(id) ? curr.filter(v => v !== id) : [...curr, id].slice(-2));
+  };
 
-  const totalDropped = allReports.reduce((acc, r) => acc + r.droppedAnomaly + r.droppedInvalid + r.droppedDuplicate, 0);
+  const saveCatalogItem = (item: Listing) => {
+    if (!account.session) {
+      setCatalogSelected(null);
+      account.requestAuth();
+      return;
+    }
+    setSavedListings(curr => curr.includes(item.id) ? curr.filter(id => id !== item.id) : [...curr, item.id]);
+  };
+
+  const toggleInsuranceCompare = (id: string) => {
+    setInsComparison(curr => curr.includes(id) ? curr.filter(item => item !== id) : [...curr, id].slice(-3));
+  };
+
+  const catalogMatches = useMemo(
+    () => findListings('finance', catalogQuery).filter(item => !catalogSavedOnly || savedListings.includes(item.id)),
+    [catalogQuery, catalogSavedOnly, savedListings],
+  );
+  const catalogCompareItems = useMemo(
+    () => listings.filter(item => catalogComparison.includes(item.id)),
+    [catalogComparison],
+  );
+
+  const visibleInsuranceGroups = useMemo(
+    () => insShowAllGroups ? insuranceGroups : insuranceGroups.filter(g => CORE_INSURANCE_GROUP_IDS.includes(g.id as (typeof CORE_INSURANCE_GROUP_IDS)[number])),
+    [insShowAllGroups],
+  );
+
+  const insuranceMatches = useMemo(() => {
+    const all = findInsurance(insQuery, insGroup);
+    if (insShowAllGroups || insQuery.trim() || insGroup !== 'all') return all;
+    return all.filter(item => CORE_INSURANCE_GROUP_IDS.includes(item.group as (typeof CORE_INSURANCE_GROUP_IDS)[number]));
+  }, [insGroup, insQuery, insShowAllGroups]);
 
   const filteredFlashes = useMemo(() => {
     const sourceList = flashes?.items ?? [];
@@ -366,8 +429,6 @@ export function WealthWorkbenchPage({
       return true;
     });
   }, [flashFilter, flashKeyword, flashes?.items, importantOnly]);
-
-  const directoryMatches = useMemo(() => findListings('finance', dirQuery), [dirQuery]);
 
   const openExternal = async () => {
     if (!outboundLink) return;
@@ -386,25 +447,47 @@ export function WealthWorkbenchPage({
 
   const handleGlobalRefresh = () => {
     void loadIndices(true);
-    if (section === 'kline') void loadStock(selectedSecid, period, true);
+    if (section === 'stock') void loadStock(selectedSecid, period, true);
     else if (section === 'fund') void loadFund(selectedFundCode, true);
     else if (section === 'flash') void loadFlashes(true);
-    notify(text('已触发分钟级数据重新抓取与清洗', 'Refreshing and cleansing minute-level data'));
+    notify(text('已刷新最新数据', 'Refreshing latest data'));
   };
 
-  const sectionTabs: { id: SectionId; zh: string; en: string; icon: LucideIcon }[] = [
-    { id: 'kline', zh: '行情与K线', en: 'Market & K-line', icon: BarChart3 },
-    { id: 'fund', zh: '天天基金', en: 'Funds', icon: TrendingUp },
-    { id: 'flash', zh: '财经快讯', en: 'Flashes & Notices', icon: Newspaper },
-    { id: 'directory', zh: '机构目录', en: 'Directory', icon: BookOpen },
+  const renderCatalogDetails = (item: Listing) => (
+    <>
+      <Row title={text('了解内容', 'Overview')} subtitle={labelCatalog(item.summary)} />
+      <Row title={text('办理条件', 'Eligibility')} subtitle={labelCatalog(item.eligibility)} />
+      <Row title={text('费用与价格', 'Costs and pricing')} subtitle={labelCatalog(item.costs)} />
+      <Row title={text('需要注意', 'Important considerations')} subtitle={labelCatalog(item.risk)} last />
+    </>
+  );
+
+  const renderInsuranceDetails = (item: InsuranceType) => {
+    const category = insuranceGroups.find(v => v.id === item.group)!;
+    return (
+      <>
+        <Row title={text('保障方向', 'Coverage overview')} subtitle={labelIns(item.coverage)} />
+        <Row title={text('重点核对', 'Key considerations')} subtitle={text(item.caution, category.questions[1])} />
+        <Row title={text('投保前问清楚', 'Questions before buying')} subtitle={labelIns(category.questions)} />
+        <Row title={text('理赔材料参考', 'Claim preparation')} subtitle={labelIns(category.claims)} last />
+        <Type size={12} muted>{text('具体保障、除外责任、材料及价格以所选产品条款和保险公司要求为准。', 'Coverage, exclusions and pricing depend on the policy and insurer.')}</Type>
+      </>
+    );
+  };
+
+  const sectionTabs: { id: WealthSectionId; zh: string; en: string; icon: LucideIcon }[] = [
+    { id: 'stock', zh: '股票', en: 'Stocks', icon: BarChart3 },
+    { id: 'fund', zh: '基金', en: 'Funds', icon: TrendingUp },
+    { id: 'insurance', zh: '保险', en: 'Insurance', icon: ShieldCheck },
+    { id: 'flash', zh: '快讯', en: 'Flashes', icon: Newspaper },
   ];
 
   return (
     <Page
-      title={text('理财工作台', 'Wealth Workbench')}
+      title={text('理财', 'Wealth')}
       description={text(
-        '东方财富 / 天天基金分钟级结构化行情、财联社电报与交易所公告，全链路清洗异常/非法/重复数据，缺失字段明确标注「不清楚」。',
-        'Minute-level structured quotes from Eastmoney & Tiantian Fund, CLS flashes & exchange notices. Anomalies, invalid records and duplicates are cleansed; missing fields are marked Unclear.',
+        '股票行情、基金净值、保险保障与实时快讯一站浏览。小Q不受理开户、下单或付款。',
+        'Stocks, funds, insurance coverage and live market flashes in one workspace. Q does not process orders or payments.',
       )}
       action={
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
@@ -415,19 +498,13 @@ export function WealthWorkbenchPage({
             onPress={handleGlobalRefresh}
           />
           <PillButton
-            label={text('清洗报告', 'Cleansing')}
-            icon={CheckCircle2}
-            badge={String(totalDropped)}
-            onPress={() => setCleanseSheetOpen(true)}
-          />
-          <PillButton
             label={text('广告设置', 'Ads')}
             onPress={() => setAdSettings(true)}
           />
         </View>
       }
     >
-      <FinanceAdPlacement category="finance" />
+      <FinanceAdPlacement category={section === 'insurance' ? 'insurance' : 'finance'} />
       <FinanceAdSettings visible={adSettings} onClose={() => setAdSettings(false)} />
 
       {/* Live Index Ribbon */}
@@ -435,17 +512,17 @@ export function WealthWorkbenchPage({
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
             <Activity size={14} color={colors.accent} />
-            <Type size={12} weight="600" muted>{text('核心指数实时条（点击切换K线）', 'Core Indices (tap to load K-line)')}</Type>
+            <Type size={12} weight="600" muted>{text('核心指数（点击查看K线）', 'Core Indices (tap for K-line)')}</Type>
           </View>
-          {indicesReport ? (
+          {indicesFetchedAt ? (
             <Type size={11} mono muted>
-              {text('抓取 ', 'Fetched ')}{indicesReport.fetchedAtMinute}
+              {text('更新 ', 'Updated ')}{indicesFetchedAt}
             </Type>
           ) : null}
         </View>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
           {indices.length ? indices.map(idx => {
-            const activeIdx = section === 'kline' && selectedSecid === idx.secid;
+            const activeIdx = section === 'stock' && selectedSecid === idx.secid;
             const c = trendColor(idx.changePct, theme, colors.ink);
             return (
               <Pressable
@@ -455,7 +532,7 @@ export function WealthWorkbenchPage({
                 onPress={() => {
                   selectionFeedback();
                   setSelectedSecid(idx.secid);
-                  setSection('kline');
+                  setSection('stock');
                 }}
                 style={({ pressed }) => ({
                   minWidth: 132,
@@ -479,13 +556,13 @@ export function WealthWorkbenchPage({
           }) : (
             <View style={{ paddingHorizontal: 16, paddingVertical: 14, borderRadius: 12, backgroundColor: colors.soft, flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               {indicesLoading ? <ActivityIndicator size="small" color={colors.accent} /> : null}
-              <Type size={12} muted>{indicesLoading ? text('正在加载东方财富核心指数…', 'Loading Eastmoney indices...') : text('核心指数暂未加载，点击刷新重试。', 'Indices unavailable. Tap Refresh.')}</Type>
+              <Type size={12} muted>{indicesLoading ? text('正在加载核心指数…', 'Loading core indices...') : text('核心指数暂未加载，点击刷新重试。', 'Indices unavailable. Tap Refresh.')}</Type>
             </View>
           )}
         </ScrollView>
       </View>
 
-      {/* Primary Segmented Navigation */}
+      {/* Primary Segmented Navigation: Stocks | Funds | Insurance | Flashes */}
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, padding: 6, borderRadius: 16, backgroundColor: colors.soft }}>
         {sectionTabs.map(tab => (
           <View key={tab.id} style={{ flexGrow: 1, minWidth: phone ? '46%' : 140 }}>
@@ -499,15 +576,14 @@ export function WealthWorkbenchPage({
         ))}
       </View>
 
-      {/* ==================== SECTION 1: K-LINE & MARKET ==================== */}
-      {section === 'kline' ? (
+      {/* ==================== SECTION 1: STOCKS & K-LINE ==================== */}
+      {section === 'stock' ? (
         <View style={{ gap: 18 }}>
-          {/* Search & Quick Presets */}
           <Surface style={{ gap: 12, padding: 16 }}>
             <View style={{ flexDirection: phone ? 'column' : 'row', gap: 10, alignItems: phone ? 'stretch' : 'flex-end' }}>
               <View style={{ flex: 1 }}>
                 <Input
-                  label={text('搜索 A股 / ETF / 指数（东方财富）', 'Search A-share / ETF / Index (Eastmoney)')}
+                  label={text('搜索 A股 / ETF / 指数', 'Search A-share / ETF / Index')}
                   value={stockSearchText}
                   onChangeText={setStockSearchText}
                   onSubmitEditing={() => void handleSearch('stock')}
@@ -543,12 +619,12 @@ export function WealthWorkbenchPage({
             ) : null}
 
             <View style={{ gap: 6 }}>
-              <Type size={12} muted>{text('热门标的与自选快捷切换', 'Popular & Watchlist')}</Type>
+              <Type size={12} muted>{text('热门标的与自选', 'Popular & Watchlist')}</Type>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
                 {PRESET_STOCKS.map(item => (
                   <PillButton
                     key={item.secid}
-                    label={`${item.name}`}
+                    label={item.name}
                     badge={watchlistStocks.includes(item.secid) ? '★' : item.tag}
                     selected={selectedSecid === item.secid}
                     onPress={() => setSelectedSecid(item.secid)}
@@ -558,17 +634,16 @@ export function WealthWorkbenchPage({
             </View>
           </Surface>
 
-          {/* Quote Header & Action Strip */}
           {stockLoading && !quote ? (
             <Surface style={{ alignItems: 'center', gap: 10, paddingVertical: 32 }}>
               <ActivityIndicator color={colors.accent} />
-              <Type size={13} muted>{text('正在从东方财富抓取并清洗分钟级行情与K线…', 'Fetching and cleansing Eastmoney minute data...')}</Type>
+              <Type size={13} muted>{text('正在加载分钟级行情与 K 线…', 'Loading minute-level quote and K-line...')}</Type>
             </Surface>
           ) : stockError && !quote ? (
             <Surface style={{ gap: 10 }}>
               <Type weight="600" color={colors.danger}>{text('行情读取失败', 'Failed to load quote')}</Type>
-              <Type size={13} muted>{text('网络受限或数据源暂不可用，未伪造任何行情数据。', 'Network or source unavailable. No placeholder data shown.')} ({stockError})</Type>
-              <Action label={text('重试抓取', 'Retry')} icon={RefreshCw} onPress={() => void loadStock(selectedSecid, period, true)} />
+              <Type size={13} muted>{text('网络受限或数据源暂不可用，请稍后重试。', 'Network or source unavailable.')} ({stockError})</Type>
+              <Action label={text('重试', 'Retry')} icon={RefreshCw} onPress={() => void loadStock(selectedSecid, period, true)} />
             </Surface>
           ) : quote ? (
             <View style={{ gap: 16 }}>
@@ -597,8 +672,6 @@ export function WealthWorkbenchPage({
                       <Clock size={12} color={colors.muted} />
                       <Type size={12} mono muted>
                         {text('行情时间：', 'Quote: ')}{quote.updatedAtMinute ?? u}
-                        {' · '}
-                        {text('抓取：', 'Fetched: ')}{quote.report.fetchedAtMinute}
                       </Type>
                     </View>
                   </View>
@@ -620,7 +693,6 @@ export function WealthWorkbenchPage({
                   </View>
                 </View>
 
-                {/* Period & MA Toolbar */}
                 <Divider />
                 <View style={{ gap: 10 }}>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
@@ -661,7 +733,7 @@ export function WealthWorkbenchPage({
                   {stockLoading ? (
                     <View style={{ padding: 12, alignItems: 'center', flexDirection: 'row', gap: 8 }}>
                       <ActivityIndicator size="small" color={colors.accent} />
-                      <Type size={12} muted>{text('正在切换并清洗周期K线…', 'Loading and cleansing K-line...')}</Type>
+                      <Type size={12} muted>{text('正在切换周期 K 线…', 'Loading K-line...')}</Type>
                     </View>
                   ) : null}
                   {kline ? (
@@ -675,12 +747,8 @@ export function WealthWorkbenchPage({
                   ) : null}
                 </View>
 
-                {/* Structured Quote Panel beside K-line */}
                 <View style={{ flex: phone ? undefined : 1, minWidth: 0, gap: 10 }}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                    <Type size={14} weight="600">{text('盘口与核心指标（东方财富）', 'Quote & Metrics (Eastmoney)')}</Type>
-                    <Tag>{text('缺失标「不清楚」', 'Missing = Unclear')}</Tag>
-                  </View>
+                  <Type size={14} weight="600">{text('盘口与核心指标', 'Quote & Key Metrics')}</Type>
                   <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                     <MetricCell label={text('今开', 'Open')} value={formatNumOrUnclear(quote.open, locale, quote.decimals)} />
                     <MetricCell label={text('昨收', 'Prev Close')} value={formatNumOrUnclear(quote.preClose, locale, quote.decimals)} />
@@ -699,11 +767,10 @@ export function WealthWorkbenchPage({
                 </View>
               </View>
 
-              {/* Financial Agent Quick Intent Bar */}
               <Surface style={{ gap: 10, padding: 16 }}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Sparkles size={15} color={colors.accent} />
-                  <Type size={14} weight="600">{text('小Q 金融 Agent 快捷分析（带入清洗后数据草稿）', 'Q Finance Agent Quick Prompts')}</Type>
+                  <Type size={14} weight="600">{text('小Q 金融 Agent 快捷分析', 'Q Finance Agent Quick Prompts')}</Type>
                 </View>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                   <PillButton
@@ -734,14 +801,14 @@ export function WealthWorkbenchPage({
         </View>
       ) : null}
 
-      {/* ==================== SECTION 2: TIANTIAN FUND ==================== */}
+      {/* ==================== SECTION 2: FUNDS + ORIGINAL WEALTH CATALOG ==================== */}
       {section === 'fund' ? (
-        <View style={{ gap: 18 }}>
+        <View style={{ gap: 20 }}>
           <Surface style={{ gap: 12, padding: 16 }}>
             <View style={{ flexDirection: phone ? 'column' : 'row', gap: 10, alignItems: phone ? 'stretch' : 'flex-end' }}>
               <View style={{ flex: 1 }}>
                 <Input
-                  label={text('搜索公募基金（天天基金）', 'Search Mutual Funds (Tiantian Fund)')}
+                  label={text('搜索公募基金', 'Search Mutual Funds')}
                   value={fundSearchText}
                   onChangeText={setFundSearchText}
                   onSubmitEditing={() => void handleSearch('fund')}
@@ -787,11 +854,11 @@ export function WealthWorkbenchPage({
           {fundLoading && !fund ? (
             <Surface style={{ alignItems: 'center', gap: 10, paddingVertical: 32 }}>
               <ActivityIndicator color={colors.accent} />
-              <Type size={13} muted>{text('正在从天天基金读取并清洗结构化净值与重仓数据…', 'Fetching and cleansing Tiantian Fund data...')}</Type>
+              <Type size={13} muted>{text('正在加载基金净值与重仓数据…', 'Loading fund NAV and holdings...')}</Type>
             </Surface>
           ) : fundError && !fund ? (
             <Surface style={{ gap: 10 }}>
-              <Type weight="600" color={colors.danger}>{text('基金数据加载失败', 'Failed to load fund data')}</Type>
+              <Type weight="600" color={colors.danger}>{text('基金实时净值加载失败', 'Failed to load live fund data')}</Type>
               <Type size={13} muted>{fundError}</Type>
               <Action label={text('重试', 'Retry')} icon={RefreshCw} onPress={() => void loadFund(selectedFundCode, true)} />
             </Surface>
@@ -823,7 +890,7 @@ export function WealthWorkbenchPage({
                       </View>
                     </View>
                     <Type size={12} mono muted>
-                      {text('来源：天天基金 · 抓取时间：', 'Source: Tiantian Fund · Fetched: ')}{fund.updatedAtMinute ?? u}
+                      {text('更新时间：', 'Updated: ')}{fund.updatedAtMinute ?? u}
                     </Type>
                   </View>
 
@@ -842,11 +909,7 @@ export function WealthWorkbenchPage({
                       onPress={() => toggleFundCompare(fund)}
                     />
                     {compareFunds.length === 2 ? (
-                      <PillButton
-                        label={text('打开对比', 'View Compare')}
-                        primary
-                        onPress={() => setFundCompareOpen(true)}
-                      />
+                      <PillButton label={text('打开对比', 'View Compare')} primary onPress={() => setFundCompareOpen(true)} />
                     ) : null}
                     <PillButton
                       label={text('AI 基金体检', 'AI Review')}
@@ -859,7 +922,6 @@ export function WealthWorkbenchPage({
                 </View>
 
                 <Divider />
-                {/* Stage Performance */}
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                   <MetricCell
                     label={`${text('近1月收益', '1M Return')} (${text('排名', 'Rank')} ${fund.rank1m ?? u})`}
@@ -884,15 +946,13 @@ export function WealthWorkbenchPage({
                 </View>
               </Surface>
 
-              {/* Historical NAV Chart */}
               <View style={{ gap: 8 }}>
-                <Type size={15} weight="600">{text('历史单位净值走势（近60个交易日）', 'Historical Unit NAV (Last 60 Trading Days)')}</Type>
+                <Type size={15} weight="600">{text('历史单位净值走势', 'Historical Unit NAV')}</Type>
                 <FundNavChart history={fund.history} />
               </View>
 
-              {/* Trading Rules & Fees */}
               <View style={{ gap: 8 }}>
-                <Type size={15} weight="600">{text('费率、规模与基金档案（缺失标「不清楚」）', 'Fees, Size & Profile')}</Type>
+                <Type size={15} weight="600">{text('费率、规模与基金档案', 'Fees, Size & Profile')}</Type>
                 <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
                   <MetricCell label={text('申购状态', 'Buy Status')} value={fund.buyStatus ?? u} />
                   <MetricCell label={text('赎回状态', 'Redeem Status')} value={fund.redeemStatus ?? u} />
@@ -905,9 +965,8 @@ export function WealthWorkbenchPage({
                 </View>
               </View>
 
-              {/* Top Holdings */}
               <View style={{ gap: 8 }}>
-                <Type size={15} weight="600">{text('重仓持股（点击可联动查看K线）', 'Top Holdings (tap to view K-line)')}</Type>
+                <Type size={15} weight="600">{text('重仓持股（点击联动查看K线）', 'Top Holdings (tap for K-line)')}</Type>
                 {fund.holdings.length ? (
                   <View style={{ borderRadius: 14, borderWidth: 1, borderColor: colors.line, overflow: 'hidden', backgroundColor: colors.surface }}>
                     {fund.holdings.map((h, idx) => (
@@ -918,7 +977,7 @@ export function WealthWorkbenchPage({
                         right={<Type size={14} mono weight="600">{formatPctOrUnclear(h.ratioPct, locale, false)}</Type>}
                         onPress={h.secid ? () => {
                           setSelectedSecid(h.secid!);
-                          setSection('kline');
+                          setSection('stock');
                         } : undefined}
                         last={idx === fund.holdings.length - 1}
                       />
@@ -926,26 +985,189 @@ export function WealthWorkbenchPage({
                   </View>
                 ) : (
                   <Surface style={{ padding: 16 }}>
-                    <Type size={13} muted>{text('该基金暂无重仓股披露（例如货币型基金），重仓明细：不清楚。', 'No equity holdings disclosed (e.g. money market fund): Unclear.')}</Type>
+                    <Type size={13} muted>{text('该基金重仓持股明细：不清楚。', 'Top holdings: Unclear.')}</Type>
                   </Surface>
                 )}
               </View>
             </View>
           ) : null}
+
+          {/* Original Finance Public Products Directory (preserved in full) */}
+          <Divider />
+          <View style={{ gap: 14 }}>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <Type size={17} weight="600">{text('公开理财产品与机构资料', 'Public Investment Offerings')}</Type>
+              <View style={{ flexDirection: 'row', gap: 6 }}>
+                <Tag accent>{text('官方公开信息', 'Official public info')}</Tag>
+                <Tag>{text('付款未开放', 'Payments unavailable')}</Tag>
+              </View>
+            </View>
+            <Input
+              label={text('搜索机构、产品或代码', 'Search provider, product or code')}
+              value={catalogQuery}
+              onChangeText={setCatalogQuery}
+              placeholder={text('输入关键词，如 易方达、华夏、000009', 'Enter a keyword')}
+            />
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              <Choice label={text('全部', 'All')} selected={!catalogSavedOnly} onPress={() => setCatalogSavedOnly(false)} />
+              <Choice
+                label={text('我的收藏', 'Saved')}
+                selected={catalogSavedOnly}
+                onPress={() => { if (!account.session) account.requestAuth(); else setCatalogSavedOnly(true); }}
+              />
+              <Action
+                kind="secondary"
+                label={text(`对比 ${catalogComparison.length}/2`, `Compare ${catalogComparison.length}/2`)}
+                disabled={catalogComparison.length !== 2}
+                onPress={() => setCatalogComparing(true)}
+              />
+            </View>
+            <Type size={12} muted>{text(`公开资料整理于 ${reviewedOn}，并非实时报价或合作认证。`, `Public information reviewed on ${reviewedOn}; not live pricing or a partnership.`)}</Type>
+            {!catalogMatches.length ? (
+              <Surface style={{ gap: 10, padding: 16 }}>
+                <Type size={14}>{catalogSavedOnly ? text('本次登录会话暂无收藏。', 'No saved entries in this session.') : text('没有匹配的机构或产品。', 'No matching provider or product.')}</Type>
+                <Action kind="secondary" label={text('查看全部', 'View all')} onPress={() => { setCatalogQuery(''); setCatalogSavedOnly(false); }} />
+              </Surface>
+            ) : catalogMatches.map(item => (
+              <View key={item.id} style={{ paddingBottom: 18, gap: 10, borderBottomWidth: 1, borderColor: colors.line }}>
+                <Row
+                  title={labelCatalog(item.title)}
+                  subtitle={`${labelCatalog(item.company)} · ${labelCatalog(item.kind)}`}
+                  icon={Landmark}
+                  onPress={() => { setCatalogChecks([]); setCatalogSelected(item); }}
+                  last
+                />
+                <Type size={14} muted>{labelCatalog(item.summary)}</Type>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+                  <Action label={text('查看详情', 'View details')} onPress={() => { setCatalogChecks([]); setCatalogSelected(item); }} />
+                  <Choice label={text('加入对比', 'Compare')} selected={catalogComparison.includes(item.id)} onPress={() => toggleCatalogComparison(item.id)} />
+                  <Action kind="ghost" label={savedListings.includes(item.id) ? text('取消收藏', 'Unsave') : text('收藏', 'Save')} onPress={() => saveCatalogItem(item)} />
+                </View>
+              </View>
+            ))}
+          </View>
         </View>
       ) : null}
 
-      {/* ==================== SECTION 3: FINANCIAL FLASHES & NOTICES ==================== */}
+      {/* ==================== SECTION 3: INSURANCE (MOVED & STREAMLINED) ==================== */}
+      {section === 'insurance' ? (
+        <View style={{ gap: 18 }}>
+          <Surface style={{ gap: 12, padding: 16 }}>
+            <Input
+              label={text('搜索险种或保障方向', 'Search coverage')}
+              placeholder={text('如：医疗、重疾、意外、宠物、车险', 'Medical, critical illness, accident, pet, motor…')}
+              value={insQuery}
+              onChangeText={setInsQuery}
+            />
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              <PillButton label={text('全部', 'All')} selected={insGroup === 'all'} onPress={() => setInsGroup('all')} />
+              {visibleInsuranceGroups.map(category => (
+                <PillButton
+                  key={category.id}
+                  label={labelIns(category.title)}
+                  badge={String(insuranceTypes.filter(item => item.group === category.id).length)}
+                  selected={insGroup === category.id}
+                  onPress={() => setInsGroup(curr => curr === category.id ? 'all' : category.id)}
+                />
+              ))}
+              <PillButton
+                label={insShowAllGroups ? text('收起企业险', 'Less') : text('更多企业/专项险', 'Business & more')}
+                onPress={() => setInsShowAllGroups(v => !v)}
+              />
+            </View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+              <PillButton
+                label={text('保障对比', 'Compare')}
+                icon={GitCompareArrows}
+                badge={`${insComparison.length}/3`}
+                primary={insComparison.length >= 2}
+                disabled={insComparison.length < 2}
+                onPress={() => setInsComparing(true)}
+              />
+              <Type size={12} muted>{text(`${insuranceMatches.length} 项保障`, `${insuranceMatches.length} entries`)}</Type>
+            </View>
+          </Surface>
+
+          {!insuranceMatches.length ? (
+            <Surface style={{ gap: 10, padding: 16 }}>
+              <Type size={14}>{text('没有匹配的险种，试试更短的关键词或其他分类。', 'No matches. Try a shorter query.')}</Type>
+              <Action label={text('清除筛选', 'Reset filters')} onPress={() => { setInsQuery(''); setInsGroup('all'); }} />
+            </Surface>
+          ) : (
+            <View style={{ gap: 14 }}>
+              {insuranceGroups
+                .filter(category => insuranceMatches.some(item => item.group === category.id))
+                .map(category => (
+                  <View key={category.id} style={{ gap: 10 }}>
+                    <Type size={17} weight="600">{labelIns(category.title)}</Type>
+                    {insuranceMatches.filter(item => item.group === category.id).map(item => (
+                      <View key={item.id} style={{ borderRadius: 14, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.surface, padding: 14, gap: 10 }}>
+                        <Row
+                          title={labelIns(item.title)}
+                          subtitle={labelIns(item.coverage)}
+                          onPress={() => setInsSelected(item)}
+                          right={<ArrowUpRight size={17} color={colors.accent} />}
+                          last
+                        />
+                        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                          <PillButton label={text('保障详情', 'Details')} onPress={() => setInsSelected(item)} />
+                          <PillButton
+                            label={insComparison.includes(item.id) ? text('已选对比', 'Selected') : text('加入对比', 'Compare')}
+                            selected={insComparison.includes(item.id)}
+                            onPress={() => toggleInsuranceCompare(item.id)}
+                          />
+                          <PillButton
+                            label={text('AI 解读要点', 'AI Explain')}
+                            icon={Sparkles}
+                            disabled={handoffBusy}
+                            onPress={() => void triggerAiAnalyze(
+                              text(
+                                `请结合以下保障方向，帮我拆解「${item.title[0]}」适合人群、核心核对条款和常见避坑点（不推荐具体在售产品）：\n保障方向：${item.coverage[0]}\n重点核对：${item.caution}`,
+                                `Explain who "${item.title[1]}" fits, key terms to check, and common pitfalls (no specific product sales):\nCoverage: ${item.coverage[1]}\nConsiderations: ${item.caution}`,
+                              ),
+                            )}
+                          />
+                        </View>
+                      </View>
+                    ))}
+                  </View>
+                ))}
+            </View>
+          )}
+
+          {/* Compact 3-step Buying Checklist & Official Sources */}
+          <Surface style={{ gap: 10, padding: 16 }}>
+            <Type size={15} weight="600">{text('投保前核心 3 步', '3 Key Steps Before Buying')}</Type>
+            <Row title={text('01 盘点已有保障', '01 Review existing coverage')} subtitle={text('先核对医保、单位福利及已有保单，避免重复投保。', 'Check social insurance and existing policies first.')} />
+            <Row title={text('02 核对条款与除外', '02 Check terms & exclusions')} subtitle={text('重点看保额、免赔额、等待期、医院范围与续保条件。', 'Compare limits, deductibles, waiting periods and renewal.')} />
+            <Row title={text('03 官方如实告知', '03 Official disclosure')} subtitle={text('在保险公司官方渠道核验条款与如实告知，不在小Q提交病历或证件。', 'Verify terms and disclose accurately on official insurer channels.')} last />
+            <Divider />
+            <Type size={14} weight="600">{text('官方公开目录', 'Official Directories')}</Type>
+            {insuranceSources.map((src, idx) => (
+              <Row
+                key={src.url}
+                title={labelIns(src.title)}
+                subtitle={new URL(src.url).hostname}
+                right={<ArrowUpRight size={16} color={colors.accent} />}
+                onPress={() => { setLinkError(false); setOutboundLink({ title: labelIns(src.title), url: src.url }); }}
+                last={idx === insuranceSources.length - 1}
+              />
+            ))}
+          </Surface>
+        </View>
+      ) : null}
+
+      {/* ==================== SECTION 4: FINANCIAL FLASHES & NOTICES ==================== */}
       {section === 'flash' ? (
         <View style={{ gap: 16 }}>
           <Surface style={{ gap: 12, padding: 16 }}>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              <PillButton label={text('全部来源', 'All')} selected={flashFilter === 'all'} onPress={() => setFlashFilter('all')} />
-              <PillButton label={text('财联社电报', 'CLS')} selected={flashFilter === 'cls_telegraph'} onPress={() => setFlashFilter('cls_telegraph')} />
+              <PillButton label={text('全部', 'All')} selected={flashFilter === 'all'} onPress={() => setFlashFilter('all')} />
+              <PillButton label={text('财经电报', 'Telegraph')} selected={flashFilter === 'cls_telegraph'} onPress={() => setFlashFilter('cls_telegraph')} />
               <PillButton label={text('深交所公告', 'SZSE')} selected={flashFilter === 'szse_notice'} onPress={() => setFlashFilter('szse_notice')} />
               <PillButton label={text('上交所公告', 'SSE')} selected={flashFilter === 'sse_notice'} onPress={() => setFlashFilter('sse_notice')} />
               <PillButton
-                label={text('仅看重要', 'High Priority')}
+                label={text('仅看重要', 'Important')}
                 icon={ShieldAlert}
                 selected={importantOnly}
                 onPress={() => setImportantOnly(v => !v)}
@@ -961,7 +1183,7 @@ export function WealthWorkbenchPage({
               <View style={{ gap: 4 }}>
                 {flashes.sourceErrors.map(err => (
                   <Type key={err.source} size={12} color={colors.danger}>
-                    {text(err.label[0], err.label[1])}{text(' 本次抓取失败：', ' unavailable: ')}{err.reason}
+                    {text(err.label[0], err.label[1])}{text(' 暂不可用：', ' unavailable: ')}{err.reason}
                   </Type>
                 ))}
               </View>
@@ -971,7 +1193,7 @@ export function WealthWorkbenchPage({
           {flashLoading && !flashes ? (
             <Surface style={{ alignItems: 'center', gap: 10, paddingVertical: 32 }}>
               <ActivityIndicator color={colors.accent} />
-              <Type size={13} muted>{text('正在同步财联社电报与沪深交易所公告并执行去重清洗…', 'Syncing CLS flashes & exchange notices...')}</Type>
+              <Type size={13} muted>{text('正在同步实时快讯与交易所公告…', 'Syncing flashes & exchange notices...')}</Type>
             </Surface>
           ) : flashError && !flashes ? (
             <Surface style={{ gap: 10 }}>
@@ -1035,81 +1257,8 @@ export function WealthWorkbenchPage({
         </View>
       ) : null}
 
-      {/* ==================== SECTION 4: PUBLIC INSTITUTION DIRECTORY ==================== */}
-      {section === 'directory' ? (
-        <View style={{ gap: 16 }}>
-          <Input
-            label={text('搜索公开理财机构与产品资料', 'Search public providers & products')}
-            value={dirQuery}
-            onChangeText={setDirQuery}
-            placeholder={text('例如 易方达、华夏、000009', 'e.g. E Fund, 000009')}
-          />
-          <Type size={12} muted>{text(`公开资料核对日期：${reviewedOn} · 小Q不受理开户、交易或付款。`, `Reviewed on ${reviewedOn}. Q does not process account opening or orders.`)}</Type>
-          {directoryMatches.map(item => (
-            <Surface key={item.id} style={{ gap: 10, padding: 16 }}>
-              <Row
-                title={text(item.title[0], item.title[1])}
-                subtitle={`${text(item.company[0], item.company[1])} · ${text(item.kind[0], item.kind[1])}`}
-                onPress={() => setDirSelected(item)}
-                last
-              />
-              <Type size={13} muted>{text(item.summary[0], item.summary[1])}</Type>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                <PillButton label={text('查看详情', 'Details')} onPress={() => setDirSelected(item)} />
-                <PillButton
-                  label={text('官网信息', 'Official page')}
-                  icon={ExternalLink}
-                  onPress={() => {
-                    if (trustedSource(item.url)) {
-                      setLinkError(false);
-                      setOutboundLink({ title: item.sourceTitle, url: item.url });
-                    }
-                  }}
-                />
-              </View>
-            </Surface>
-          ))}
-        </View>
-      ) : null}
-
-      {/* Data Cleansing Audit Sheet */}
-      <Sheet visible={cleanseSheetOpen} title={text('数据抓取与清洗报告', 'Data Cleansing Report')} onClose={() => setCleanseSheetOpen(false)}>
-        <Type size={13} muted>
-          {text(
-            '所有来自东方财富、天天基金、财联社及交易所的公开数据均经过严格边界清洗：自动剔除异常（价格/OHLC越界、负量、广告）、非法（损坏格式、非法代码或链接）及重复记录；所有缺失字段不补零，统一标注为「不清楚」。',
-            'All public feeds undergo strict cleansing: anomalies, invalid payloads, and duplicates are dropped. Missing fields are never zero-filled and are marked "Unclear".',
-          )}
-        </Type>
-        {allReports.length ? allReports.map((r, idx) => (
-          <View key={`${r.source}-${idx}`} style={{ padding: 14, borderRadius: 12, backgroundColor: colors.soft, gap: 6 }}>
-            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-              <Type size={14} weight="600">{text(r.sourceName[0], r.sourceName[1])}</Type>
-              <Tag accent>{text(`保留 ${r.validCount}/${r.rawCount}`, `Kept ${r.validCount}/${r.rawCount}`)}</Tag>
-            </View>
-            <Type size={12} mono muted>
-              {text('抓取时间：', 'Fetched: ')}{r.fetchedAtMinute} · {text('源时点：', 'Source: ')}{r.sourceTimeMinute ?? u}
-            </Type>
-            <Type size={12} mono>
-              {text(
-                `剔除异常 ${r.droppedAnomaly} · 剔除非法 ${r.droppedInvalid} · 剔除重复 ${r.droppedDuplicate}`,
-                `Anomaly ${r.droppedAnomaly} · Invalid ${r.droppedInvalid} · Duplicate ${r.droppedDuplicate}`,
-              )}
-            </Type>
-            {r.unclearFields.length ? (
-              <Type size={12} muted>
-                {text('标注「不清楚」字段：', 'Marked Unclear: ')}{r.unclearFields.join('、')}
-              </Type>
-            ) : (
-              <Type size={12} muted>{text('核心字段完整，无缺失项。', 'All core fields present.')}</Type>
-            )}
-          </View>
-        )) : (
-          <Type size={13} muted>{text('暂无已抓取的数据报告。', 'No reports yet.')}</Type>
-        )}
-      </Sheet>
-
       {/* Fund Comparison Sheet */}
-      <Sheet visible={fundCompareOpen} wide title={text('天天基金横向对比', 'Fund Comparison')} onClose={() => setFundCompareOpen(false)}>
+      <Sheet visible={fundCompareOpen} wide title={text('基金横向对比', 'Fund Comparison')} onClose={() => setFundCompareOpen(false)}>
         <View style={{ flexDirection: phone ? 'column' : 'row', gap: 16 }}>
           {compareFunds.map(item => (
             <View key={item.code} style={{ flex: 1, minWidth: 0, padding: 14, borderRadius: 14, backgroundColor: colors.soft, gap: 8 }}>
@@ -1127,17 +1276,79 @@ export function WealthWorkbenchPage({
         </View>
       </Sheet>
 
-      {/* Directory Detail Sheet */}
-      <Sheet visible={!!dirSelected} title={dirSelected ? text(dirSelected.title[0], dirSelected.title[1]) : ''} onClose={() => setDirSelected(null)}>
-        {dirSelected ? (
+      {/* Original Finance Catalog Detail Sheet */}
+      <Sheet visible={!!catalogSelected} title={catalogSelected ? labelCatalog(catalogSelected.title) : ''} onClose={() => setCatalogSelected(null)}>
+        {catalogSelected ? (
           <>
-            <Type weight="600">{text(dirSelected.company[0], dirSelected.company[1])}</Type>
-            <Row title={text('了解内容', 'Overview')} subtitle={text(dirSelected.summary[0], dirSelected.summary[1])} />
-            <Row title={text('办理条件', 'Eligibility')} subtitle={text(dirSelected.eligibility[0], dirSelected.eligibility[1])} />
-            <Row title={text('费用与价格', 'Costs')} subtitle={text(dirSelected.costs[0], dirSelected.costs[1])} />
-            <Row title={text('需要注意', 'Risks')} subtitle={text(dirSelected.risk[0], dirSelected.risk[1])} last />
+            <Type weight="500">{labelCatalog(catalogSelected.company)}</Type>
+            {renderCatalogDetails(catalogSelected)}
+            <Type weight="500">{text('阅读准备清单', 'Reading checklist')}</Type>
+            {catalogSelected.preparation.map((item, index) => (
+              <Choice
+                key={index}
+                label={labelCatalog(item)}
+                selected={catalogChecks.includes(String(index))}
+                onPress={() => setCatalogChecks(curr => curr.includes(String(index)) ? curr.filter(v => v !== String(index)) : [...curr, String(index)])}
+              />
+            ))}
+            <Row title={text('官方信息来源', 'Official source')} subtitle={catalogSelected.sourceTitle} last />
+            <Type selectable size={12} muted>{catalogSelected.url}</Type>
+            <Action
+              icon={ExternalLink}
+              label={text('查看官方信息', 'View official information')}
+              onPress={() => {
+                if (trustedSource(catalogSelected.url)) {
+                  setLinkError(false);
+                  setOutboundLink({ title: catalogSelected.sourceTitle, url: catalogSelected.url });
+                  setCatalogSelected(null);
+                }
+              }}
+            />
+            <Action
+              kind="secondary"
+              label={savedListings.includes(catalogSelected.id) ? text('取消收藏', 'Unsave') : text('收藏此条目', 'Save this entry')}
+              onPress={() => saveCatalogItem(catalogSelected)}
+            />
           </>
         ) : null}
+      </Sheet>
+
+      {/* Original Finance Catalog Compare Sheet */}
+      <Sheet visible={catalogComparing} wide title={text('公开信息对比', 'Compare public information')} onClose={() => setCatalogComparing(false)}>
+        <View style={{ flexDirection: phone ? 'column' : 'row', gap: 20 }}>
+          {catalogCompareItems.map(item => (
+            <View key={item.id} style={{ flex: 1, minWidth: 0, gap: 10 }}>
+              <Type size={18} weight="500">{labelCatalog(item.company)}</Type>
+              <Type>{labelCatalog(item.title)}</Type>
+              {renderCatalogDetails(item)}
+            </View>
+          ))}
+        </View>
+      </Sheet>
+
+      {/* Insurance Detail Sheet */}
+      <Sheet visible={!!insSelected} title={insSelected ? labelIns(insSelected.title) : ''} onClose={() => setInsSelected(null)}>
+        {insSelected ? (
+          <>
+            {renderInsuranceDetails(insSelected)}
+            <Action
+              label={insComparison.includes(insSelected.id) ? text('移出对比', 'Remove from compare') : text('加入对比', 'Add to compare')}
+              onPress={() => toggleInsuranceCompare(insSelected.id)}
+            />
+          </>
+        ) : null}
+      </Sheet>
+
+      {/* Insurance Comparison Sheet */}
+      <Sheet visible={insComparing} wide title={text('保障方向对比', 'Coverage comparison')} onClose={() => setInsComparing(false)}>
+        <Type size={13} muted>{text('按保障目的对比，不代表产品优劣或购买建议。', 'Compare coverage purposes; not a product ranking.')}</Type>
+        {insuranceTypes.filter(item => insComparison.includes(item.id)).map(item => (
+          <View key={item.id} style={{ gap: 8 }}>
+            <Type size={18} weight="600">{labelIns(item.title)}</Type>
+            {renderInsuranceDetails(item)}
+          </View>
+        ))}
+        <Action kind="secondary" label={text('清空对比', 'Clear comparison')} onPress={() => { setInsComparison([]); setInsComparing(false); }} />
       </Sheet>
 
       {/* Outbound Link Confirmation Sheet */}

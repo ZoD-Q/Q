@@ -2,7 +2,7 @@ import type { BankAccount } from "../banking/client";
 import { PluginsPage } from "./plugins";
 import { WalletPage } from "./wallet";
 import { WealthWorkbenchPage } from "../wealth/page";
-import { InsuranceDashboard, type InsuranceEntry } from "../insurance/page";
+import { type InsuranceEntry } from "../insurance/page";
 export function ServicePage({
   page,
   active = true,
@@ -28,8 +28,8 @@ export function ServicePage({
     case "wallet":
       return <WalletPage onTransfer={onBankTransfer} />;
     case "finance":
-      return <WealthWorkbenchPage active={active} onAnalyze={onAnalyze} />;
+      return <WealthWorkbenchPage active={active} initialSection="stock" onAnalyze={onAnalyze} />;
     case "insurance":
-      return <InsuranceDashboard initialEntry={insuranceEntry} />;
+      return <WealthWorkbenchPage active={active} initialSection="insurance" insuranceEntry={insuranceEntry} onAnalyze={onAnalyze} />;
   }
 }
