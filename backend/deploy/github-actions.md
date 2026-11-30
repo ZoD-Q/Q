@@ -9,11 +9,14 @@
 ```
 GitHub Actions (ubuntu-24.04)
   package-release.sh → 交叉编译 x86_64 glibc 2.36 二进制
-  docker build      → ghcr.io/zod-q/q-api:<sha>
-        │
+  docker build      → q-api:<sha>
+  docker save|gzip  → /tmp/q-api-<sha>.tar.gz
+        │ scp（不经镜像仓库）
         ▼
-服务器：docker pull → docker tag q-api:<sha> → compose up
+服务器：docker load → compose up（镜像名 q-api:<sha>）
 ```
+
+> 为什么不用镜像仓库：`ghcr.io` 在阿里云杭州拉取大层会卡死（daemon 的 registry-mirrors 只对 Docker Hub 生效）。改成镜像 tar 直接走 SSH，稳定且不依赖第三方 registry。
 
 容器基础镜像是 `debian:bookworm-slim`（glibc 2.36），宿主是 Ubuntu 22.04（glibc 2.35）也能跑——glibc 由容器提供，与宿主无关。
 
