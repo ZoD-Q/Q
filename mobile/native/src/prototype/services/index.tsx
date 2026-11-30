@@ -1,22 +1,24 @@
 import type { BankAccount } from "../banking/client";
 import { PluginsPage } from "./plugins";
 import { WalletPage } from "./wallet";
-import { KeysPage } from "./keys";
-import { FinancialCatalogPage } from "../financial-catalog/page";
+import { WealthWorkbenchPage } from "../wealth/page";
 import { InsuranceDashboard, type InsuranceEntry } from "../insurance/page";
 export function ServicePage({
   page,
+  active = true,
   onOpenWorkbench,
   onBankTransfer,
+  onAnalyze,
   insuranceEntry,
 }: {
+  active?: boolean;
   onOpenWorkbench: () => void;
   onBankTransfer: (account: BankAccount) => void;
+  onAnalyze?: (draft: string, conversationId?: string, signal?: AbortSignal) => Promise<boolean>;
   insuranceEntry?: InsuranceEntry;
   page:
     | "plugins"
     | "wallet"
-    | "keys"
     | "finance"
     | "insurance";
 }) {
@@ -25,10 +27,8 @@ export function ServicePage({
       return <PluginsPage onOpenWorkbench={onOpenWorkbench} />;
     case "wallet":
       return <WalletPage onTransfer={onBankTransfer} />;
-    case "keys":
-      return <KeysPage />;
     case "finance":
-      return <FinancialCatalogPage key={page} category={page} />;
+      return <WealthWorkbenchPage active={active} onAnalyze={onAnalyze} />;
     case "insurance":
       return <InsuranceDashboard initialEntry={insuranceEntry} />;
   }

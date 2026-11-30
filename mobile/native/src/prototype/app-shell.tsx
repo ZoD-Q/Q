@@ -10,7 +10,6 @@ import {
   ChevronRight,
   Code2,
   History,
-  KeyRound,
   Layers3,
   Menu,
   PanelLeftClose,
@@ -49,7 +48,6 @@ const serviceNavigation: {
   { id: "insurance", zh: "保险", en: "Insurance", icon: ShieldCheck },
   { id: "finance", zh: "理财", en: "Financial services", icon: TrendingUp },
   { id: "wallet", zh: "钱包", en: "Wallet", icon: Wallet },
-  { id: "keys", zh: "API 工作台", en: "API workbench", icon: KeyRound },
 ];
 export function QSymbol({ size = 25 }: { size?: number }) {
   const { colors } = useDesign();
@@ -620,7 +618,11 @@ export function PrototypeApp({ initialPage = "chat", retiredEntry }: { initialPa
                 else { chat.selectPlugin(connection); navigate("chat"); }
               }} />
           ) : (
-            <ServicePage key={`${chat.privacyEpoch}:${JSON.stringify(entry)}`} page={page} insuranceEntry={entry?.module === 'insurance' ? entry : undefined} onOpenWorkbench={() => navigate("plugin-workbench")} onBankTransfer={account => {
+            <ServicePage key={`${chat.privacyEpoch}:${JSON.stringify(entry)}`} page={page} active={active} insuranceEntry={entry?.module === 'insurance' ? entry : undefined} onOpenWorkbench={() => navigate("plugin-workbench")} onAnalyze={async (draft, conversationId, signal) => {
+              const prepared = await chat.prepareResearchDraft(draft, conversationId, signal);
+              if (prepared && !signal?.aborted) navigate('chat');
+              return prepared;
+            }} onBankTransfer={account => {
               if (!account.connection_id) return;
               chat.selectPlugin({ id: account.connection_id, title: text(account.bank_name, account.bank_name_en), endpoint_url: `urn:q:bank-demo:${account.bank_id}`, connection_kind: "bank_demo", builtin_service_id: `q.bank-demo.${account.bank_id}` });
               chat.setDraft(text(`从${account.bank_name}转500港币到陈小明的${account.bank_id === "bochk" ? "汇丰" : "中银"}账户`, `Transfer HKD 500 from ${account.bank_name_en} to Chen at ${account.bank_id === "bochk" ? "HSBC" : "BOCHK"}`));

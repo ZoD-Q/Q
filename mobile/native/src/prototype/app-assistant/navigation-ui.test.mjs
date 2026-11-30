@@ -191,7 +191,7 @@ function shellHarness() {
 }
 
 test('old module links open chat with a retirement notice and stale actions stay on chat', () => {
-  for (const module of ['installments', 'video', 'creators']) {
+  for (const module of ['installments', 'video', 'creators', 'keys']) {
     const h = shellHarness();
     const chat = h.render({ retiredEntry: module }).find(node => node.type === 'ChatPage');
     assert.ok(chat);

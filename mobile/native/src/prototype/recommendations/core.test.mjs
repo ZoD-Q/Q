@@ -71,14 +71,14 @@ test('completed public query types suppress recommendations even without navigat
 });
 
 test('cards from an older backend cannot reopen retired modules', () => {
-  const retired = ['installments', 'video', 'creators'].map(module => ({ ...candidate, id: `module:${module}`, module }));
+  const retired = ['installments', 'video', 'creators', 'keys'].map(module => ({ ...candidate, id: `module:${module}`, module }));
   assert.deepEqual(core.visibleCandidates({ ...record, candidates: [...retired, candidate] }), [candidate]);
   for (const item of retired) {
     assert.equal(core.recommendationNavigation(item, 'public question'), null);
     assert.equal(core.isRetiredRecommendationId(item.id), true);
   }
   assert.equal(core.isRetiredRecommendationId('plugin:video'), false);
-  assert.equal(core.recommendationNavigation({ ...candidate, id: 'module:keys', module: 'keys' }, '').module, 'keys');
+  assert.equal(core.recommendationNavigation({ ...candidate, id: 'module:finance', module: 'finance' }, '').module, 'finance');
 });
 
 test('bounded recovery supersedes a source turn without treating saved cards as permission', () => {
