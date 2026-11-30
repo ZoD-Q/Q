@@ -1,8 +1,9 @@
 name: Q deploy
 
-# Builds on GitHub runners (the 2 GiB server cannot compile Rust), pushes an
-# image to GHCR, then deploys over SSH to 112.124.201.174.
-# First rollout: keep `workflow_dispatch` and approve the `production` environment.
+# The 2 GiB server cannot compile Rust, and ghcr.io pulls stall inside mainland
+# China. So CI builds the image, ships it as a gzip'd `docker save` tarball over
+# SSH, and the host only loads and runs it.
+# Rollout gate: the `production` environment requires manual approval.
 
 on:
   push:
@@ -11,7 +12,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: q-deploy-production
@@ -22,13 +22,15 @@ defaults:
     shell: bash
 
 env:
-  Q_IMAGE: ghcr.io/zod-q/q-api
+  Q_IMAGE: q-api
   Q_REMOTE_DIR: /opt/q
 
 jobs:
-  build:
+  deploy:
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    timeout-minutes: 60
+    environment:
+      name: production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,29 +60,12 @@ jobs:
           tar -xzf "backend/.local/release/q-release-${GITHUB_SHA}.tar.gz" -C /tmp/q-rel
           install -m 0555 /tmp/q-rel/q-release/xiaoq-backend backend/deploy/artifact/xiaoq-backend
 
-      - name: Build and push image
+      - name: Build image tarball
         run: |
           set -euo pipefail
-          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
-          docker buildx create --use --name q-builder >/dev/null 2>&1 || true
-          docker buildx build --push \
-            --file backend/deploy/Dockerfile \
-            --tag "$Q_IMAGE:${GITHUB_SHA}" \
-            --tag "$Q_IMAGE:main" \
-            backend/deploy
-          docker logout ghcr.io
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    environment:
-      name: production
-      url: https://q.kaicloudpay.com
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+          docker build --file backend/deploy/Dockerfile --tag "$Q_IMAGE:${GITHUB_SHA}" backend/deploy
+          docker save "$Q_IMAGE:${GITHUB_SHA}" | gzip -1 > "/tmp/q-api-${GITHUB_SHA}.tar.gz"
+          ls -lh "/tmp/q-api-${GITHUB_SHA}.tar.gz"
 
       - name: Configure SSH
         env:
@@ -94,7 +79,7 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
 
-      - name: Upload deploy files
+      - name: Upload release files
         env:
           HOST: ${{ secrets.Q_SSH_HOST }}
           USER: ${{ secrets.Q_SSH_USER }}
@@ -106,16 +91,15 @@ jobs:
           ssh -p "$port" "$target" "mkdir -p '$Q_REMOTE_DIR/releases/$GITHUB_SHA/deploy'"
           rsync -az --exclude 'artifact' --exclude '.local' -e "ssh -p $port" \
             backend/deploy/ "$target:$Q_REMOTE_DIR/releases/$GITHUB_SHA/deploy/"
+          scp -P "$port" "/tmp/q-api-${GITHUB_SHA}.tar.gz" "$target:/tmp/q-api-${GITHUB_SHA}.tar.gz"
 
       - name: Deploy and verify
         env:
           HOST: ${{ secrets.Q_SSH_HOST }}
           USER: ${{ secrets.Q_SSH_USER }}
           PORT: ${{ secrets.Q_SSH_PORT }}
-          GHCR_USER: ${{ github.actor }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           port="${PORT:-22}"
-          printf '%s' "$GHCR_TOKEN" | ssh -p "$port" "$USER@$HOST" \
-            "GHCR_USER='$GHCR_USER' bash '$Q_REMOTE_DIR/releases/$GITHUB_SHA/deploy/deploy-remote.sh' '$GITHUB_SHA' '$Q_IMAGE:$GITHUB_SHA'"
+          ssh -p "$port" "$USER@$HOST" \
+            "bash '$Q_REMOTE_DIR/releases/$GITHUB_SHA/deploy/deploy-remote.sh' '$GITHUB_SHA' '/tmp/q-api-${GITHUB_SHA}.tar.gz'"
