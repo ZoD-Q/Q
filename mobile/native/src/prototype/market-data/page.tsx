@@ -303,6 +303,20 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
   const loading = market.phase === 'loading';
   const oldResult = Boolean(market.report && (market.stale || market.phase === 'error' || market.phase === 'cancelled'));
   const newsCache = market.report?.kind === 'news' ? market.report.newsCache : undefined;
+  const newsAutoTriggered = useRef<string | null>(null);
+
+  // Auto-fetch headlines when entering or switching topics in the News tab
+  useEffect(() => {
+    if (!active || companies || query.kind !== 'news' || !directRead) return;
+    const key = marketQueryKey(query);
+    if (market.report || market.phase !== 'idle' || market.coolingDown || newsAutoTriggered.current === key) return;
+    newsAutoTriggered.current = key;
+    let cancelled = false;
+    void Promise.resolve().then(() => {
+      if (!cancelled) market.run();
+    });
+    return () => { cancelled = true; };
+  }, [active, companies, directRead, market, query]);
 
   // Auto-load Binance / OKX live K-line whenever user selects any crypto coin or interval
   useEffect(() => {
@@ -765,7 +779,12 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
               <Button key={topic} label={text(zh, en)} selected={query.kind === 'news' && query.topic === topic} onPress={() => choose({ kind: 'news', topic })} />
             ))}
           </Group>
-          {loading ? <Type size={13} color={colors.accent}>{text('正在读取最新热点…', 'Loading latest headlines...')}</Type> : null}
+          {loading && !market.report ? (
+            <View style={{ paddingVertical: 20, alignItems: 'center', gap: 8 }}>
+              <ActivityIndicator color={colors.accent} />
+              <Type size={13} muted>{text('正在加载该主题最新热点…', 'Loading latest headlines for this topic...')}</Type>
+            </View>
+          ) : null}
           {market.phase === 'error' ? <Type size={14} color={colors.danger}>{marketErrorText(market.error, locale)}</Type> : null}
         </View>
 

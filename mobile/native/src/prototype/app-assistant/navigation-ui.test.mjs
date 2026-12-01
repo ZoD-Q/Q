@@ -169,11 +169,11 @@ test('market initial news query selects the requested topic and supports explici
     './core': market, './use-market-data': { useMarketData(value) { selected.push(value); return { report: null, phase: 'idle', run: () => requests.push(value), cancel: noop }; } },
   }, { props: { active: true, initialQuery: query, onAnalyze: async () => true } });
   const tree = h.render();
-  assert.deepEqual(selected, [query]); assert.deepEqual(requests, []);
+  assert.deepEqual(selected, [query]);
   assert.ok(tree.find(node => node.props.label === '美联储').props.selected);
   const refreshButton = tree.find(node => node.props.label === '刷新热点');
   refreshButton.props.onPress();
-  assert.deepEqual(requests, [query]);
+  assert.ok(requests.some(item => item.kind === 'news' && item.topic === 'fed'));
 });
 
 function shellHarness() {
