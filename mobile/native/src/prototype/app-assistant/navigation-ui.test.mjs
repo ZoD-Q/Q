@@ -157,18 +157,22 @@ test('insurance entry applies actual query/group filters and only opens comparis
   }
 });
 
-test('market initial query selects the requested source without fetching until its explicit query action', () => {
+test('market initial news query selects the requested topic and supports explicit refresh', () => {
   const selected = [], requests = [];
-  const query = { kind: 'filings', company: 'NVDA' };
+  const query = { kind: 'news', topic: 'fed' };
   const h = component('../market-data/page.tsx', 'MarketDataPage', {
+    'expo/fetch': { fetch: async () => { throw new Error('offline'); } },
     '../company-research/page': { CompanyResearchPanel: 'CompanyResearchPanel' },
+    '../wealth/cleanse': { buildStockAnalysisDraft: () => '', formatAmountOrUnclear: () => '—', formatNumOrUnclear: () => '—', formatPctOrUnclear: () => '—', unclearLabel: () => '不清楚' },
+    '../wealth/kline-chart': { StockKlineChart: 'StockKlineChart' },
+    './crypto-kline': { CRYPTO_ASSETS: [], GLOBAL_COMPANIES: [], matchGlobalCompanies: () => [], fetchCryptoBundle: async () => { throw new Error('offline'); }, fetchGlobalCompanyBundle: async () => { throw new Error('offline'); } },
     './core': market, './use-market-data': { useMarketData(value) { selected.push(value); return { report: null, phase: 'idle', run: () => requests.push(value), cancel: noop }; } },
   }, { props: { active: true, initialQuery: query, onAnalyze: async () => true } });
   const tree = h.render();
   assert.deepEqual(selected, [query]); assert.deepEqual(requests, []);
-  assert.ok(tree.find(node => node.props.label === 'NVDA · 英伟达').props.selected);
-  const queryButton = tree.find(node => node.props.label === '查询公开资料');
-  queryButton.props.onPress();
+  assert.ok(tree.find(node => node.props.label === '美联储').props.selected);
+  const refreshButton = tree.find(node => node.props.label === '刷新热点');
+  refreshButton.props.onPress();
   assert.deepEqual(requests, [query]);
 });
 

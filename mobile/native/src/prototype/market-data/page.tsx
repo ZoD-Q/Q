@@ -1,31 +1,53 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Linking, Pressable, View } from 'react-native';
-import { ExternalLink, MessageSquare, type LucideIcon } from 'lucide-react-native';
-import { Page, Row, Sheet, Type, useDesign } from '../design';
-import { buildResearchDraft, marketErrorText, marketLimitationText, marketQueryKey, marketDirectReadAllowed, marketOfficialPage, type MarketQuery, type MarketReport } from './core';
+import { ActivityIndicator, Pressable, View } from 'react-native';
+import { fetch as expoFetch } from 'expo/fetch';
+import { MessageSquare, type LucideIcon } from 'lucide-react-native';
+import { Input, Page, Sheet, Type, useDesign } from '../design';
+import { buildResearchDraft, marketErrorText, marketLimitationText, marketQueryKey, marketDirectReadAllowed, type MarketQuery, type MarketReport } from './core';
 import { CompanyResearchPanel } from '../company-research/page';
 import { useMarketData } from './use-market-data';
+import {
+  CRYPTO_ASSETS,
+  fetchCryptoBundle,
+  fetchGlobalCompanyBundle,
+  matchGlobalCompanies,
+  type CryptoBundle,
+  type CryptoInterval,
+  type CryptoSymbol,
+  type GlobalCompanyBundle,
+  type GlobalCompanyItem,
+} from './crypto-kline';
+import {
+  buildStockAnalysisDraft,
+  formatAmountOrUnclear,
+  formatNumOrUnclear,
+  formatPctOrUnclear,
+  unclearLabel,
+} from '../wealth/cleanse';
+import { StockKlineChart } from '../wealth/kline-chart';
 
-type Outbound = { title: string; url: string };
-const externalProviders = [
-  { name: ['金十数据', 'Jin10'], url: 'https://mcp.jin10.com/app/doc.html' },
-  { name: ['同花顺', 'Tonghuashun'], url: 'https://www.10jqka.com.cn/' },
-  { name: ['同花顺 iFinD', 'iFinD'], url: 'https://ftwc.51ifind.com/gwstatic/static/ds_web/quantapi-web/download.html' },
-  { name: ['Alpaca', 'Alpaca'], url: 'https://docs.alpaca.markets/us/docs/about-market-data-api' },
-  { name: ['Massive', 'Massive'], url: 'https://massive.com/docs' },
-] as const;
 const topicNames = {
   monetary_policy: ['货币政策', 'Monetary policy'], earnings: ['财报', 'Earnings'],
   crypto: ['加密资产', 'Crypto'], technology: ['科技', 'Technology'], markets: ['市场', 'Markets'],
 } as const;
-const cryptoMeta = {
-  BTC: { zh: '比特币', en: 'Bitcoin', feed: 'BTC / USD', network: 'Ethereum · Chainlink' },
-  ETH: { zh: '以太坊', en: 'Ethereum', feed: 'ETH / USD', network: 'Ethereum · Chainlink' },
-  SOL: { zh: '索拉纳', en: 'Solana', feed: 'SOL / USD', network: 'Ethereum · Chainlink' },
-} as const;
+
+const CRYPTO_INTERVALS: readonly { id: CryptoInterval; zh: string; en: string }[] = [
+  { id: '1m', zh: '1分', en: '1m' },
+  { id: '5m', zh: '5分', en: '5m' },
+  { id: '15m', zh: '15分', en: '15m' },
+  { id: '1h', zh: '1小时', en: '1H' },
+  { id: '4h', zh: '4小时', en: '4H' },
+  { id: '1d', zh: '日K', en: '1D' },
+];
 
 const SCENARIO_AMOUNTS = [1000, 10000, 50000, 100000] as const;
 const SCENARIO_MOVES = [-20, -10, -5, 5, 10, 25] as const;
+
+function trendColor(value: number | null, theme: 'warm' | 'light' | 'dark', fallback: string): string {
+  if (value === null || value === 0) return fallback;
+  if (theme === 'dark') return value > 0 ? '#F06466' : '#34C78E';
+  return value > 0 ? '#D9383A' : '#129968';
+}
 
 function Button({ label, onPress, selected, disabled = false, primary = false, icon: Icon }: {
   label: string; onPress: () => void; selected?: boolean; disabled?: boolean; primary?: boolean; icon?: LucideIcon;
@@ -68,12 +90,12 @@ function Badge({ label, accent = false, tone }: { label: string; accent?: boolea
   );
 }
 
-function MetaCell({ label, value }: { label: string; value: string }) {
+function MetricBox({ label, value, valueColor }: { label: string; value: string; valueColor?: string }) {
   const { colors } = useDesign();
   return (
-    <View style={{ minWidth: 140, flexGrow: 1, flexBasis: '45%', padding: 12, borderRadius: 12, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, gap: 3 }}>
+    <View style={{ minWidth: 112, flexGrow: 1, flexBasis: '30%', padding: 12, borderRadius: 12, backgroundColor: colors.soft, gap: 4 }}>
       <Type size={11} muted>{label}</Type>
-      <Type size={13} weight="500" selectable>{value}</Type>
+      <Type size={14} mono weight="600" color={valueColor} selectable>{value}</Type>
     </View>
   );
 }
@@ -83,59 +105,7 @@ function timestamp(value: string | null, missing: string) {
   return value.includes('T') ? value.replace('T', ' ').replace(/(?:\.\d+)?Z$/, ' UTC') : value;
 }
 
-function publicHost(url: string) {
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'https:' && !parsed.username && !parsed.password ? parsed.hostname : null;
-  } catch { return null; }
-}
-
-function TrajectoryBars({ samples, formatPrice }: { samples: { priceUsd: number; asOf: string }[]; formatPrice: (value: number) => string }) {
-  const { colors, text } = useDesign();
-  if (samples.length < 2) return null;
-  const prices = samples.map(s => s.priceUsd);
-  const max = Math.max(...prices);
-  const min = Math.min(...prices);
-  const span = Math.max(max - min, max * 0.001, 1e-6);
-  const rising = samples[samples.length - 1].priceUsd >= samples[0].priceUsd;
-  const barColor = rising ? colors.accent : colors.muted;
-
-  return (
-    <View style={{ padding: 14, borderRadius: 14, backgroundColor: colors.soft, gap: 10 }}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-        <Type size={12} weight="600">{text('采样区间走势图', 'Sampled Trajectory')}</Type>
-        <Type size={11} mono muted>
-          {text('区间低 ', 'Low ')}{formatPrice(min)} · {text('高 ', 'High ')}{formatPrice(max)}
-        </Type>
-      </View>
-      <View style={{ height: 76, flexDirection: 'row', alignItems: 'flex-end', gap: 4, paddingTop: 8 }}>
-        {samples.map((sample, index) => {
-          const pct = (sample.priceUsd - min) / span;
-          const height = Math.max(10, Math.round(10 + pct * 58));
-          const isLatest = index === samples.length - 1;
-          return (
-            <View key={`${sample.asOf}-${index}`} style={{ flex: 1, alignItems: 'center', justifyContent: 'flex-end', height: '100%' }}>
-              <View style={{
-                width: '100%',
-                maxWidth: 26,
-                height,
-                borderRadius: 4,
-                backgroundColor: isLatest ? colors.accent : barColor,
-                opacity: isLatest ? 1 : 0.45 + (index / samples.length) * 0.4,
-              }} />
-            </View>
-          );
-        })}
-      </View>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-        <Type size={11} mono muted>{samples[0].asOf.slice(0, 16).replace('T', ' ')}</Type>
-        <Type size={11} mono muted>{samples[samples.length - 1].asOf.slice(0, 16).replace('T', ' ')}</Type>
-      </View>
-    </View>
-  );
-}
-
-/** Local interactive risk/return & drawdown recovery simulator (no network request). */
+/** Local interactive risk/return & drawdown recovery simulator. */
 function RiskScenarioSimulator() {
   const { colors, text, locale } = useDesign();
   const [amount, setAmount] = useState<number>(10000);
@@ -155,13 +125,13 @@ function RiskScenarioSimulator() {
       <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
         <View style={{ gap: 2 }}>
           <Type size={16} weight="600">{text('波动情景与回本测算器', 'Volatility & Drawdown Simulator')}</Type>
-          <Type size={12} muted>{text('本地交互工具：快速测算不同仓位与涨跌幅下的损益与回本难度，不触发网络请求。', 'Local interactive tool to estimate PnL and drawdown recovery without network requests.')}</Type>
+          <Type size={12} muted>{text('快速测算不同仓位与涨跌幅下的模拟盈亏与回本涨幅。', 'Estimate simulated PnL and drawdown recovery across moves.')}</Type>
         </View>
-        <Badge label={text('本地试算', 'Local tool')} accent />
+        <Badge label={text('交互试算', 'Simulator')} accent />
       </View>
 
       <View style={{ gap: 8 }}>
-        <Type size={12} weight="500" muted>{text('假设研究仓位（USD）', 'Hypothetical position (USD)')}</Type>
+        <Type size={12} weight="500" muted>{text('假设仓位（USD）', 'Position size (USD)')}</Type>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {SCENARIO_AMOUNTS.map(val => (
             <Pressable
@@ -189,7 +159,7 @@ function RiskScenarioSimulator() {
       </View>
 
       <View style={{ gap: 8 }}>
-        <Type size={12} weight="500" muted>{text('假设区间涨跌幅', 'Hypothetical price move')}</Type>
+        <Type size={12} weight="500" muted>{text('假设涨跌幅', 'Simulated move')}</Type>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {SCENARIO_MOVES.map(pct => {
             const active = movePct === pct;
@@ -243,81 +213,15 @@ function RiskScenarioSimulator() {
   );
 }
 
-function ResultRecords({ report, preview }: { report: MarketReport; preview: (link: Outbound) => void }) {
-  const { text, colors, locale } = useDesign();
-  const unavailable = text('未提供', 'Not provided');
-  const number = (value: number | null, currency = false) => value === null ? unavailable : new Intl.NumberFormat(locale === 'zh' ? 'zh-CN' : 'en-US', currency ? { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: Math.abs(value) < 1 ? 6 : 2 } : { maximumFractionDigits: 2 }).format(value);
-
-  if (report.kind === 'crypto') return <View style={{ gap: 18 }}>
-    {report.records.slice(0, 20).map(record => {
-      const pair = cryptoMeta[record.symbol as keyof typeof cryptoMeta];
-      return <View key={record.id} style={{ gap: 16, padding: 20, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <Type size={19} weight="600">{record.name} · {record.symbol}</Type>
-            {pair ? <Badge label={text(pair.zh, pair.en)} accent /> : null}
-            <Badge label="Chainlink Feed" />
-          </View>
-          {record.windowChangePct !== null && record.windowSpanHours !== null ? (
-            <Badge
-              label={`${record.windowChangePct > 0 ? '+' : ''}${number(record.windowChangePct)}% · ${text(`近 ${record.windowSpanHours}h`, `${record.windowSpanHours}h`)}`}
-              tone={record.windowChangePct > 0 ? 'positive' : record.windowChangePct < 0 ? 'danger' : undefined}
-            />
-          ) : null}
-        </View>
-
-        <View style={{ gap: 4 }}>
-          <Type size={36} mono weight="600" selectable>{number(record.priceUsd, true)}</Type>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-            <Type size={12} muted>{text('报价币种：USD（美元）', 'Quote currency: USD')}</Type>
-            <Type size={12} mono muted>{text('源方更新时间：', 'Provider quote time: ')}{timestamp(record.asOf, unavailable)}</Type>
-          </View>
-        </View>
-
-        {record.windowChangePct !== null && record.windowSpanHours !== null ? <View style={{ gap: 4, padding: 12, borderRadius: 12, backgroundColor: colors.soft }}>
-          <Type size={12} muted>{text(`近 ${record.windowSpanHours} 小时参考变化（按轮次采样跨度计算）`, `Reference change over the last ${record.windowSpanHours} hours (sampled round span)`)}</Type>
-          <Type size={17} mono weight="600" selectable color={record.windowChangePct > 0 ? colors.green : record.windowChangePct < 0 ? colors.danger : undefined}>{record.windowChangePct > 0 ? '+' : ''}{number(record.windowChangePct)}%</Type>
-        </View> : null}
-
-        {record.samples.length > 1 ? <>
-          <TrajectoryBars samples={record.samples} formatPrice={val => number(val, true)} />
-          <View style={{ gap: 8 }}>
-            <Type size={13} weight="600" muted>{text(`轮次采样轨迹（${record.samples.length} 点，从旧到新）`, `Round sample trajectory (${record.samples.length} points, oldest first)`)}</Type>
-            <View style={{ borderRadius: 12, borderWidth: 1, borderColor: colors.line, overflow: 'hidden' }}>
-              {record.samples.map((sample, index) => <View key={`${sample.asOf}-${index}`} style={{ flexDirection: 'row', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, paddingHorizontal: 14, paddingVertical: 9, backgroundColor: index % 2 === 0 ? colors.surface : colors.soft }}>
-                <Type size={13} mono weight="500" selectable>{number(sample.priceUsd, true)}</Type>
-                <Type size={12} mono muted selectable>{timestamp(sample.asOf, unavailable)}</Type>
-              </View>)}
-            </View>
-          </View>
-        </> : null}
-      </View>;
-    })}
-  </View>;
-
-  if (report.kind === 'filings') return <View style={{ gap: 14 }}>
-    <Type size={13} muted>{text('公告日、报告期和受理时间含义不同；列表为所选公司的近期公开申报文件。', 'Filing date, report period and acceptance time are distinct. These are recent public filings for the selected company.')}</Type>
-    {report.records.slice(0, 20).map(record => <View key={record.accessionNumber} style={{ gap: 12, padding: 18, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line }}>
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Badge label={record.form} accent />
-          <Type size={13} mono muted selectable>{record.accessionNumber}</Type>
-        </View>
-        <Type size={12} mono muted>{text('公告日 ', 'Filed ')}{record.filingDate}</Type>
-      </View>
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-        <MetaCell label={text('公告日', 'Filing date')} value={record.filingDate} />
-        <MetaCell label={text('报告期', 'Report period')} value={timestamp(record.reportDate, unavailable)} />
-        <MetaCell label={text('SEC 受理时间', 'SEC accepted at')} value={timestamp(record.acceptedAt, unavailable)} />
-      </View>
-      <View style={{ alignSelf: 'flex-start' }}><Button icon={ExternalLink} label={text('查看 SEC 原始文件', 'View SEC filing')} onPress={() => preview({ title: `SEC · ${record.form}`, url: record.url })} /></View>
-    </View>)}
-  </View>;
+function ResultRecords({ report }: { report: MarketReport }) {
+  const { text, colors } = useDesign();
+  const unavailable = text('不清楚', 'Unclear');
+  if (report.kind !== 'news') return null;
 
   return <View style={{ gap: 16 }}>
     <View style={{ gap: 10, backgroundColor: colors.soft, borderRadius: 16, padding: 18, borderWidth: 1, borderColor: colors.line }}>
       <Type size={15} weight="600">{text('当前样本主题', 'Themes in this sample')}</Type>
-      <Type size={13} muted>{text(`基于当前 ${report.records.length} 条去重新闻的标题与摘要计数，一条可包含多个主题；不代表全网热度，也不证明事件因果。`, `Counts use titles and summaries from ${report.records.length} deduplicated news items. An item may match several themes; this is not a measure of global popularity or evidence of causation.`)}</Type>
+      <Type size={13} muted>{text(`基于当前 ${report.records.length} 条去重新闻的标题与摘要计数。`, `Counts use titles and summaries from ${report.records.length} deduplicated news items.`)}</Type>
       {report.hotspots.length ? <Group>{report.hotspots.map(item => (
         <View key={item.topic} style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line }}>
           <Type size={13} weight="500">{text(topicNames[item.topic][0], topicNames[item.topic][1])}</Type>
@@ -325,18 +229,13 @@ function ResultRecords({ report, preview }: { report: MarketReport; preview: (li
         </View>
       ))}</Group> : <Type size={13} muted>{text('当前样本没有匹配的主题。', 'No matching themes in this sample.')}</Type>}
     </View>
-    {report.records.slice(0, 20).map(record => <View key={record.url} style={{ gap: 10, padding: 18, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line }}>
+    {report.records.slice(0, 20).map(record => <View key={record.url} style={{ gap: 8, padding: 18, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line }}>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-          <Badge label={record.publisher ?? text('发布者未提供', 'Publisher not provided')} accent />
-          <Badge label={publicHost(record.url) ?? text('链接不可用', 'Link unavailable')} />
-        </View>
+        <Badge label={record.publisher ?? text('财经快讯', 'Market news')} accent />
         <Type size={12} mono muted>{timestamp(record.observedAt, unavailable)}</Type>
       </View>
       <Type size={16} weight="600" selectable>{record.title}</Type>
-      <Type size={12} muted>{record.timeKind === 'indexed' ? text('GDELT 索引时间（非发布日期）：', 'GDELT index time (not publication): ') : text('源方发布时间：', 'Provider publication time: ')}{timestamp(record.observedAt, unavailable)}</Type>
       {record.summary ? <Type size={14} muted>{record.summary}</Type> : null}
-      <View style={{ alignSelf: 'flex-start' }}><Button icon={ExternalLink} label={text('查看来源页面', 'View source page')} disabled={!publicHost(record.url)} onPress={() => preview({ title: record.publisher ?? report.source.name, url: record.url })} /></View>
     </View>)}
   </View>;
 }
@@ -351,351 +250,551 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
   initialCompanyView?: 'overview' | 'filings';
   initialCompanyAccession?: string;
 }) {
-  const { text, colors, locale } = useDesign();
+  const { text, colors, theme, locale, phone } = useDesign();
+  const u = unclearLabel(locale);
+
   const [query, setQuery] = useState<MarketQuery>(initialQuery ?? { kind: 'crypto', asset: 'BTC' });
   const [companies, setCompanies] = useState(Boolean(initialCompanyQuery || initialCompanyIssuerId || initialCompanyView || initialCompanyAccession));
-  const [quickCompanyQuery, setQuickCompanyQuery] = useState<string | undefined>(initialCompanyQuery);
-  const [quickScenarioId, setQuickScenarioId] = useState<'nvidia' | 'apple' | null>(null);
-  const [outbound, setOutbound] = useState<Outbound | null>(null);
-  const [sourceDetails, setSourceDetails] = useState(false);
-  const [linkError, setLinkError] = useState(false);
+  const useLegacyCompanyPanel = Boolean(initialCompanyIssuerId || initialCompanyView || initialCompanyAccession);
+
+  // Live Crypto K-line state (Binance primary, OKX fallback)
+  const [cryptoSymbol, setCryptoSymbol] = useState<CryptoSymbol>(initialQuery?.kind === 'crypto' ? initialQuery.asset : 'BTC');
+  const [cryptoInterval, setCryptoInterval] = useState<CryptoInterval>('15m');
+  const [cryptoVisibleCount, setCryptoVisibleCount] = useState<number>(60);
+  const [cryptoMa5, setCryptoMa5] = useState(true);
+  const [cryptoMa10, setCryptoMa10] = useState(true);
+  const [cryptoMa20, setCryptoMa20] = useState(true);
+  const [cryptoBundle, setCryptoBundle] = useState<CryptoBundle | null>(null);
+  const [cryptoLoading, setCryptoLoading] = useState(false);
+  const [cryptoError, setCryptoError] = useState<string | null>(null);
+  const [cryptoRefreshTick, setCryptoRefreshTick] = useState(0);
+
+  // Global Company Interactive Search & Live K-line state
+  const [companyInput, setCompanyInput] = useState(initialCompanyQuery ?? '');
+  const [selectedCompany, setSelectedCompany] = useState<GlobalCompanyItem | null>(() => {
+    if (initialCompanyQuery) return matchGlobalCompanies(initialCompanyQuery)[0] ?? null;
+    return matchGlobalCompanies('')[0] ?? null;
+  });
+  const [companyBundle, setCompanyBundle] = useState<GlobalCompanyBundle | null>(null);
+  const [companyLoading, setCompanyLoading] = useState(false);
+  const [companyError, setCompanyError] = useState<string | null>(null);
+
+  // Quick Scenario expansion state
+  const [quickScenarioId, setQuickScenarioId] = useState<'nvidia' | 'apple' | 'macro' | null>(null);
+
+  // Chat Handoff state
   const [handoffError, setHandoffError] = useState(false);
-  const [handoffReport, setHandoffReport] = useState<MarketReport | null>(null);
+  const [handoffDraft, setHandoffDraft] = useState<string | null>(null);
   const [handoffBusy, setHandoffBusy] = useState(false);
   const handoff = useRef<AbortController | null>(null);
   const [wasActive, setWasActive] = useState(active);
   if (wasActive !== active) {
     setWasActive(active);
-    if (!active) { setHandoffReport(null); setHandoffBusy(false); }
+    if (!active) { setHandoffDraft(null); setHandoffBusy(false); }
   }
   useEffect(() => {
     if (!active) { handoff.current?.abort(); handoff.current = null; }
     return () => { handoff.current?.abort(); handoff.current = null; };
   }, [active]);
+
+  // News cache hook (kept for news tab & tests)
   const directRead = marketDirectReadAllowed(query, process.env.EXPO_OS);
-  const market = useMarketData(query, active && !companies && directRead);
+  const market = useMarketData(query, active && !companies && query.kind === 'news' && directRead);
   const loading = market.phase === 'loading';
   const oldResult = Boolean(market.report && (market.stale || market.phase === 'error' || market.phase === 'cancelled'));
   const newsCache = market.report?.kind === 'news' ? market.report.newsCache : undefined;
-  const currentProvider = query.kind === 'crypto' ? 'Chainlink · Ethereum' : query.kind === 'filings' ? 'SEC EDGAR' : query.topic === 'central_banks' ? text('美联储 / 欧洲央行', 'Federal Reserve / ECB') : query.topic === 'fed' ? text('美联储', 'Federal Reserve') : 'GDELT';
-  const providerUrl = query.kind === 'crypto' ? 'https://docs.chain.link/data-feeds/using-data-feeds' : query.kind === 'filings' ? 'https://www.sec.gov/search-filings/edgar-application-programming-interfaces' : query.topic === 'central_banks' ? 'https://www.ecb.europa.eu/home/html/rss.en.html' : query.topic === 'fed' ? 'https://www.federalreserve.gov/feeds/feeds.htm' : 'https://www.gdeltproject.org/';
-  const choose = (next: MarketQuery) => { setCompanies(false); if (marketQueryKey(next) === marketQueryKey(query)) return; market.cancel(); setHandoffError(false); setQuery(next); };
+
+  // Auto-load Binance / OKX live K-line whenever user selects any crypto coin or interval
+  useEffect(() => {
+    if (!active || companies || query.kind !== 'crypto') return;
+    const ctrl = new AbortController();
+    let cancelled = false;
+    void Promise.resolve().then(async () => {
+      if (cancelled) return;
+      setCryptoLoading(true);
+      setCryptoError(null);
+      try {
+        const res = await fetchCryptoBundle(cryptoSymbol, cryptoInterval, expoFetch, ctrl.signal);
+        if (!cancelled && !ctrl.signal.aborted) setCryptoBundle(res);
+      } catch (err) {
+        if (!cancelled && !ctrl.signal.aborted) setCryptoError(String((err as Error)?.message ?? 'LOAD_FAILED'));
+      } finally {
+        if (!cancelled && !ctrl.signal.aborted) setCryptoLoading(false);
+      }
+    });
+    return () => { cancelled = true; ctrl.abort(); };
+  }, [active, companies, query.kind, cryptoSymbol, cryptoInterval, cryptoRefreshTick]);
+
+  // Auto-load selected global company real-time quote + K-line
+  useEffect(() => {
+    if (!active || !companies || useLegacyCompanyPanel || !selectedCompany) return;
+    const ctrl = new AbortController();
+    let cancelled = false;
+    void Promise.resolve().then(async () => {
+      if (cancelled) return;
+      setCompanyLoading(true);
+      setCompanyError(null);
+      try {
+        const res = await fetchGlobalCompanyBundle(selectedCompany, expoFetch, ctrl.signal);
+        if (!cancelled && !ctrl.signal.aborted) setCompanyBundle(res);
+      } catch (err) {
+        if (!cancelled && !ctrl.signal.aborted) setCompanyError(String((err as Error)?.message ?? 'LOAD_FAILED'));
+      } finally {
+        if (!cancelled && !ctrl.signal.aborted) setCompanyLoading(false);
+      }
+    });
+    return () => { cancelled = true; ctrl.abort(); };
+  }, [active, companies, useLegacyCompanyPanel, selectedCompany]);
+
+  const choose = (next: MarketQuery) => {
+    setCompanies(false);
+    if (next.kind === 'crypto') setCryptoSymbol(next.asset);
+    if (marketQueryKey(next) === marketQueryKey(query)) return;
+    market.cancel();
+    setHandoffError(false);
+    setQuery(next);
+  };
+
   const openCompanies = (presetQuery?: string) => {
     market.cancel();
     closeHandoff();
-    if (presetQuery !== undefined) setQuickCompanyQuery(presetQuery);
+    if (presetQuery !== undefined) {
+      setCompanyInput(presetQuery);
+      const hit = matchGlobalCompanies(presetQuery)[0] ?? null;
+      if (hit) setSelectedCompany(hit);
+    }
     setCompanies(true);
   };
-  const preview = (link: Outbound) => { setLinkError(false); setSourceDetails(false); setOutbound(link); };
-  const openLink = async () => {
-    if (!outbound || !publicHost(outbound.url)) { setLinkError(true); return; }
-    try { await Linking.openURL(outbound.url); setOutbound(null); } catch { setLinkError(true); }
+
+  const handleCompanySearchSubmit = () => {
+    const matches = matchGlobalCompanies(companyInput);
+    if (matches.length > 0) setSelectedCompany(matches[0]);
   };
-  const closeHandoff = () => { handoff.current?.abort(); handoff.current = null; setHandoffReport(null); setHandoffBusy(false); setHandoffError(false); };
-  const openHandoff = () => {
+
+  const closeHandoff = () => { handoff.current?.abort(); handoff.current = null; setHandoffDraft(null); setHandoffBusy(false); setHandoffError(false); };
+  const openNewsHandoff = () => {
     if (!market.report?.records.length || loading || !active) return;
     setHandoffError(false);
-    setHandoffReport({ ...market.report, freshness: oldResult ? 'stale' : market.report.freshness });
+    setHandoffDraft(buildResearchDraft({ ...market.report, freshness: oldResult ? 'stale' : market.report.freshness }, locale));
   };
+  const openCryptoHandoff = () => {
+    if (!cryptoBundle || !active) return;
+    const t = cryptoBundle.ticker;
+    const last = cryptoBundle.series.candles.at(-1);
+    const draft = [
+      text('请结合以下实时加密货币盘口与 K 线数据，拆解当前趋势、支撑阻力位与波动风险（不构成投资建议）：', 'Analyze this live crypto quote and K-line structure (not investment advice):'),
+      `${t.nameZh} (${t.symbol}/USDT) · ${text('行情时间', 'Time')}: ${t.updatedAtMinute}`,
+      `${text('现价', 'Price')}: ${formatNumOrUnclear(t.price, locale, t.decimals)} USDT | 24h ${formatPctOrUnclear(t.changePct, locale)} | ${text('24h高', '24h High')}: ${formatNumOrUnclear(t.high24h, locale, t.decimals)} | ${text('24h低', '24h Low')}: ${formatNumOrUnclear(t.low24h, locale, t.decimals)}`,
+      last ? `K线(${cryptoInterval}) MA5: ${formatNumOrUnclear(last.ma5, locale, t.decimals)} | MA10: ${formatNumOrUnclear(last.ma10, locale, t.decimals)} | MA20: ${formatNumOrUnclear(last.ma20, locale, t.decimals)}` : '',
+    ].filter(Boolean).join('\n');
+    setHandoffError(false);
+    setHandoffDraft(draft);
+  };
+
   const sendToChat = async (conversationId?: string) => {
-    if (!handoffReport || !active || handoff.current) return;
+    if (!handoffDraft || !active || handoff.current) return;
     const controller = new AbortController(); handoff.current = controller;
     setHandoffBusy(true); setHandoffError(false);
     try {
-      const ok = await onAnalyze(buildResearchDraft(handoffReport, locale), conversationId, controller.signal);
-      if (!controller.signal.aborted) { if (ok) setHandoffReport(null); else setHandoffError(true); }
+      const ok = await onAnalyze(handoffDraft, conversationId, controller.signal);
+      if (!controller.signal.aborted) { if (ok) setHandoffDraft(null); else setHandoffError(true); }
     } catch { if (!controller.signal.aborted) setHandoffError(true); }
     finally { if (handoff.current === controller) { handoff.current = null; setHandoffBusy(false); } }
   };
 
+  const companyMatches = matchGlobalCompanies(companyInput);
+
   return <Page
     title={text('市场资料', 'Market research')}
-    description={text('按需查看公开行情、公司公告和新闻标题，核对来源后整理分析草稿。', 'Look up public quotes, company filings and news headlines, then prepare a research draft with its sources.')}
-    action={<Button label={text('数据来源', 'Data sources')} onPress={() => setSourceDetails(true)} />}
+    description={text('实时加密 K 线、全球公司行情与宏观热点一站研究。', 'Live crypto K-lines, global company quotes and macro headlines in one workspace.')}
   >
     {/* Top 3 Research Domain Overview Cards */}
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
       <View style={{ flex: 1, minWidth: 200, padding: 14, borderRadius: 16, backgroundColor: !companies && query.kind === 'crypto' ? colors.accentBg : colors.soft, borderWidth: 1, borderColor: !companies && query.kind === 'crypto' ? colors.accent : colors.line, gap: 8 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Badge label="Chainlink" accent={!companies && query.kind === 'crypto'} />
+          <Badge label={text('实时K线', 'Live K-line')} accent={!companies && query.kind === 'crypto'} />
           <Type size={11} mono muted>BTC · ETH · SOL</Type>
         </View>
         <Button label={text('加密货币行情', 'Crypto quotes')} selected={!companies && query.kind === 'crypto'} onPress={() => choose({ kind: 'crypto', asset: 'BTC' })} />
-        <Type size={12} muted>{text('链上美元参考价 + 13 点轮次采样走势', 'On-chain USD reference + 13-point sampled trajectory')}</Type>
+        <Type size={12} muted>{text('点击任意币种直达当日多周期高清 K 线', 'Tap any coin for live intraday K-line charts')}</Type>
       </View>
 
       <View style={{ flex: 1, minWidth: 200, padding: 14, borderRadius: 16, backgroundColor: companies ? colors.accentBg : colors.soft, borderWidth: 1, borderColor: companies ? colors.accent : colors.line, gap: 8 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Badge label="SEC · Wikidata" accent={companies} />
-          <Type size={11} mono muted>10-K · XBRL</Type>
+          <Badge label={text('美股 · 港股 · A股', 'US · HK · CN')} accent={companies} />
+          <Type size={11} mono muted>NVDA · AAPL</Type>
         </View>
         <Button label={text('全球公司研究', 'Global companies')} selected={companies} onPress={() => openCompanies()} />
-        <Type size={12} muted>{text('上市公司检索、年度财务口径与原文片段', 'Global issuer search, annual XBRL & filing excerpts')}</Type>
+        <Type size={12} muted>{text('输入公司名或代码，即时查看股价、估值与K线', 'Search any global company for live quotes & K-lines')}</Type>
       </View>
 
       <View style={{ flex: 1, minWidth: 200, padding: 14, borderRadius: 16, backgroundColor: !companies && query.kind === 'news' ? colors.accentBg : colors.soft, borderWidth: 1, borderColor: !companies && query.kind === 'news' ? colors.accent : colors.line, gap: 8 }}>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-          <Badge label="Fed · ECB · GDELT" accent={!companies && query.kind === 'news'} />
-          <Type size={11} mono muted>{text('共享缓存', 'Shared cache')}</Type>
+          <Badge label={text('宏观与市场', 'Macro & News')} accent={!companies && query.kind === 'news'} />
+          <Type size={11} mono muted>{text('热点聚类', 'Themes')}</Type>
         </View>
         <Button label={text('新闻热点', 'News themes')} selected={!companies && query.kind === 'news'} onPress={() => choose({ kind: 'news', topic: 'central_banks' })} />
-        <Type size={12} muted>{text('央行货币政策公告、市场主题聚类与来源健康', 'Central bank releases, theme clusters & source health')}</Type>
+        <Type size={12} muted>{text('央行货币政策动态、全球市场与科技热点', 'Central bank releases, market & tech themes')}</Type>
       </View>
     </View>
 
-    {companies ? <CompanyResearchPanel key={quickCompanyQuery ?? 'default'} active={active} onAnalyze={onAnalyze} conversations={conversations} historyBusy={historyBusy} historyError={historyError} hasMoreHistory={hasMoreHistory} onLoadHistory={onLoadHistory} signedIn={signedIn} initialCompanyQuery={quickCompanyQuery} initialCompanyIssuerId={initialCompanyIssuerId} initialCompanyView={initialCompanyView} initialCompanyAccession={initialCompanyAccession} /> : <>
-      {/* Query Control Terminal Card */}
-      <View style={{ gap: 16, padding: 20, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-          <Type size={16} weight="600">{query.kind === 'crypto' ? text('选择资产', 'Choose an asset') : query.kind === 'filings' ? text('选择公司', 'Choose a company') : text('选择主题', 'Choose a topic')}</Type>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-            <Badge label={currentProvider} accent />
-            <Badge label={text('公开只读', 'Public read-only')} />
-          </View>
-        </View>
-
-        {query.kind === 'crypto' ? (
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-            {(['BTC', 'ETH', 'SOL'] as const).map(asset => {
-              const info = cryptoMeta[asset];
-              const isSelected = query.asset === asset;
-              return (
-                <View key={asset} style={{ flex: 1, minWidth: 160, padding: 14, borderRadius: 14, backgroundColor: isSelected ? colors.accentBg : colors.soft, borderWidth: 1, borderColor: isSelected ? colors.accent : colors.line, gap: 8 }}>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <Type size={12} weight="600" color={isSelected ? colors.accent : colors.muted}>{text(info.zh, info.en)}</Type>
-                    <Type size={11} mono muted>{info.feed}</Type>
-                  </View>
-                  <Button label={asset} selected={isSelected} onPress={() => choose({ kind: 'crypto', asset })} />
-                  <Type size={11} muted>{info.network}</Type>
-                </View>
-              );
-            })}
-          </View>
-        ) : (
-          <Group>
-            {query.kind === 'filings' ? ([['AAPL', '苹果', 'Apple'], ['MSFT', '微软', 'Microsoft'], ['NVDA', '英伟达', 'NVIDIA']] as const).map(([company, zh, en]) => <Button key={company} label={`${company} · ${text(zh, en)}`} selected={query.company === company} onPress={() => choose({ kind: 'filings', company })} />) : null}
-            {query.kind === 'news' ? ([['central_banks', '央行动态', 'Central banks'], ['fed', '美联储', 'Federal Reserve'], ['markets', '金融市场', 'Markets'], ['crypto', '加密资产', 'Crypto'], ['technology', '科技', 'Technology']] as const).map(([topic, zh, en]) => <Button key={topic} label={text(zh, en)} selected={query.topic === topic} onPress={() => choose({ kind: 'news', topic })} />) : null}
-          </Group>
-        )}
-
-        <View style={{ padding: 12, borderRadius: 12, backgroundColor: colors.soft, gap: 4 }}>
-          <Type size={12} muted>{text('来源：', 'Source: ')}{currentProvider}{text(' · 仅公开资料 · 点击后查询', ' · Public data only · Query on tap')}</Type>
-          {query.kind === 'crypto' ? <Type size={12} muted>{text('读取以太坊上的 Chainlink 美元参考价，仅提供价格与更新时间；这是预言机参考值，不是交易所实时成交报价。', 'Reads Chainlink USD reference prices on Ethereum, with price and update time only. These oracle values are not live exchange trade quotes.')}</Type> : null}
-          {query.kind === 'filings' ? <Type size={12} muted>{text('查询 SEC 公开申报摘要，不包含股票报价。', 'Queries SEC public filing metadata; stock prices are not included.')}</Type> : null}
-          {query.kind === 'news' ? <Type size={12} muted>{text('从小Q共享缓存读取公开标题与原文链接。后台约每15分钟检查来源；刷新此页不会向源站追加请求。', 'Reads public headlines and original links from Q’s shared cache. Providers are checked about every 15 minutes; refreshing this page does not add upstream requests.')}</Type> : null}
-          {query.kind === 'news' && ['fed', 'central_banks'].includes(query.topic) ? <Type size={12} muted>{text('央行发布频率不固定；这里是官方央行动态，不代表全网财经、科技或加密新闻。', 'Central banks publish on their own schedules. These official releases are not global market, technology or crypto coverage.')}</Type> : null}
-          {query.kind === 'news' && !['fed', 'central_banks'].includes(query.topic) ? <Type size={12} muted>{text('此主题保持GDELT来源；限流或不可用时独立显示采集状态，不用央行动态冒充结果。', 'This topic retains GDELT as its source. Collection failures remain visible and are not replaced by central-bank releases.')}</Type> : null}
-        </View>
-
-        {!directRead ? <View style={{ gap: 6, padding: 14, borderRadius: 12, backgroundColor: colors.accentBg }}>
-          <Type weight="600">{text('请在 App 或官方来源中查看', 'View in the app or at the official source')}</Type>
-          <Type size={13} muted>{text('此来源不允许浏览器跨域直接读取，本页不会发送这项请求。在小Q App的「金融数据」中可以查询，也可打开下方官方页面核对资料。', 'This source does not allow direct cross-origin browser reads, so this page will not send that request. Query it in Financial data in the Q app, or check the official page below.')}</Type>
-        </View> : null}
-
-        {query.kind !== 'news' ? (
-          <>
-            <Group>
-              {directRead ? <Button primary label={loading ? text('正在查询…', 'Querying…') : market.report ? text('刷新资料', 'Refresh data') : market.phase === 'error' ? text('重试查询', 'Retry query') : text('查询公开资料', 'Query public data')} disabled={!active || loading || market.coolingDown} onPress={market.run} /> : <Button primary icon={ExternalLink} label={text('查看官方来源', 'View official source')} onPress={() => preview({ title: currentProvider, url: marketOfficialPage(query) })} />}
-              {loading ? <Button label={text('取消查询', 'Cancel query')} onPress={market.cancel} /> : null}
-              <Button icon={ExternalLink} label={text('来源说明', 'Source details')} onPress={() => preview({ title: currentProvider, url: providerUrl })} />
-            </Group>
-
-            <View accessibilityLiveRegion="polite" style={{ gap: 6 }}>
-              {directRead && market.phase === 'idle' ? <Type size={13} muted>{text('尚未查询；打开页面不会自动请求公开资料。', 'Not queried. Opening this page does not request public data.')}</Type> : null}
-              {loading ? <Type size={13} color={colors.accent}>{text('正在读取所选来源；离页或应用进入后台会取消。', 'Reading the selected source. Leaving the page or backgrounding the app cancels the request.')}</Type> : null}
-              {market.phase === 'cancelled' ? <Type size={13} muted>{text('查询已取消，迟到的响应不会显示。', 'Query cancelled. Late responses will not be displayed.')}</Type> : null}
-              {market.phase === 'error' ? <Type size={14} color={colors.danger}>{marketErrorText(market.error, locale)}</Type> : null}
-              {market.coolingDown && !loading ? <Type size={12} mono muted>{text('为尊重来源更新频率与限流，下次可查询时间：', 'To respect source updates and rate limits, next query: ')}{timestamp(market.nextAllowedAt ? new Date(market.nextAllowedAt).toISOString() : null, '—')}</Type> : null}
-              {market.phase === 'cooldown' && !market.coolingDown ? <Type size={13} muted>{text('现在可以手动重试。', 'You may retry manually now.')}</Type> : null}
-            </View>
-          </>
-        ) : (
-          <View accessibilityLiveRegion="polite" style={{ gap: 8 }}>
-            <Group>
-              <Button label={loading ? text('正在刷新…', 'Refreshing…') : text('刷新热点', 'Refresh news')} disabled={!active || loading || market.coolingDown} onPress={market.run} />
-              {loading ? <Button label={text('取消查询', 'Cancel query')} onPress={market.cancel} /> : null}
-              <Button icon={ExternalLink} label={text('来源说明', 'Source details')} onPress={() => preview({ title: currentProvider, url: providerUrl })} />
-            </Group>
-            {market.phase === 'error' ? <Type size={14} color={colors.danger}>{marketErrorText(market.error, locale)}</Type> : null}
-          </View>
-        )}
-      </View>
-
-      {/* Rich Interactive Initial Workspace (visible before first query completes) */}
-      {!market.report ? (
+    {/* ==================== TAB 1: GLOBAL COMPANIES ==================== */}
+    {companies ? (
+      useLegacyCompanyPanel ? (
+        <CompanyResearchPanel active={active} onAnalyze={onAnalyze} conversations={conversations} historyBusy={historyBusy} historyError={historyError} hasMoreHistory={hasMoreHistory} onLoadHistory={onLoadHistory} signedIn={signedIn} initialCompanyQuery={initialCompanyQuery} initialCompanyIssuerId={initialCompanyIssuerId} initialCompanyView={initialCompanyView} initialCompanyAccession={initialCompanyAccession} />
+      ) : (
         <View style={{ gap: 18 }}>
-          {/* Quick Research Templates */}
-          <View style={{ gap: 12, padding: 20, borderRadius: 18, backgroundColor: colors.soft, borderWidth: 1, borderColor: colors.line }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-              <Type size={16} weight="600">{text('快捷研究场景', 'Quick research workflows')}</Type>
-              <Badge label={text('点击展开详情', 'Tap for details')} accent />
-            </View>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={text('查看 NVIDIA 全球公司财报', 'Research NVIDIA financials')}
-                onPress={() => setQuickScenarioId(curr => curr === 'nvidia' ? null : 'nvidia')}
-                style={({ pressed }) => ({
-                  flex: 1,
-                  minWidth: 200,
-                  padding: 14,
-                  borderRadius: 14,
-                  backgroundColor: quickScenarioId === 'nvidia' ? colors.accentBg : colors.surface,
-                  borderWidth: 1,
-                  borderColor: quickScenarioId === 'nvidia' ? colors.accent : colors.line,
-                  gap: 6,
-                  opacity: pressed ? 0.72 : 1,
-                })}
-              >
-                <Badge label={text('公司研究', 'Company')} accent />
-                <Type size={14} weight="600">{text('NVIDIA · 英伟达财报速查', 'NVIDIA · Financials & filings')}</Type>
-                <Type size={12} muted>{text('点击展开核心研究指标、SEC 入口与检索', 'Tap to inspect key metrics & SEC entry')}</Type>
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={text('查看 Apple 全球公司财报', 'Research Apple financials')}
-                onPress={() => setQuickScenarioId(curr => curr === 'apple' ? null : 'apple')}
-                style={({ pressed }) => ({
-                  flex: 1,
-                  minWidth: 200,
-                  padding: 14,
-                  borderRadius: 14,
-                  backgroundColor: quickScenarioId === 'apple' ? colors.accentBg : colors.surface,
-                  borderWidth: 1,
-                  borderColor: quickScenarioId === 'apple' ? colors.accent : colors.line,
-                  gap: 6,
-                  opacity: pressed ? 0.72 : 1,
-                })}
-              >
-                <Badge label={text('公司研究', 'Company')} accent />
-                <Type size={14} weight="600">{text('Apple · 苹果 SEC 年报', 'Apple · SEC annual filings')}</Type>
-                <Type size={12} muted>{text('点击展开年度财务口径、风险与原文入口', 'Tap to inspect annual XBRL & filing entry')}</Type>
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={text('切换到美联储与欧洲央行动态', 'Switch to central banks news')}
-                onPress={() => {
-                  setQuickScenarioId(null);
-                  choose({ kind: 'news', topic: 'central_banks' });
-                }}
-                style={({ pressed }) => ({ flex: 1, minWidth: 200, padding: 14, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, gap: 6, opacity: pressed ? 0.72 : 1 })}
-              >
-                <Badge label={text('宏观政策', 'Macro')} />
-                <Type size={14} weight="600">{text('美联储 / 欧洲央行最新动态', 'Fed & ECB policy releases')}</Type>
-                <Type size={12} muted>{text('切换至官方央行新闻缓存，核对发布时间', 'Switch to official central bank cache')}</Type>
-              </Pressable>
-            </View>
-
-            {quickScenarioId ? (
-              <View style={{ padding: 16, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.accent, gap: 12 }}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                  <Type size={15} weight="600">
-                    {quickScenarioId === 'nvidia'
-                      ? text('NVIDIA Corp.（NVDA · SEC CIK 0001045810）研究要点', 'NVIDIA Corp. (NVDA · CIK 0001045810) Research Brief')
-                      : text('Apple Inc.（AAPL · SEC CIK 0000320193）研究要点', 'Apple Inc. (AAPL · CIK 0000320193) Research Brief')}
-                  </Type>
-                  <Badge label="SEC EDGAR · 10-K / 10-Q" accent />
-                </View>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-                  <MetaCell
-                    label={text('核心财务维度', 'Core financial metrics')}
-                    value={text('营收 · 净利润 · 经营现金流 · 总资产 · 总负债', 'Revenue · Net income · Operating cash flow · Assets · Liabilities')}
-                  />
-                  <MetaCell
-                    label={text('重点关注方向', 'Key focus areas')}
-                    value={quickScenarioId === 'nvidia'
-                      ? text('数据中心收入占比、毛利率变动、大客户集中度与出口合规披露', 'Data Center mix, gross margin trend, customer concentration & export disclosures')
-                      : text('硬件与服务业务结构、毛利率、回购分红现金流及地区营收变化', 'Product vs Services mix, gross margin, capital return & regional revenue')}
-                  />
-                </View>
-                <Group>
-                  <Button
-                    primary
-                    label={text('进入全球公司研究检索', 'Open in Global companies')}
-                    onPress={() => openCompanies(quickScenarioId === 'nvidia' ? 'NVIDIA' : 'Apple')}
-                  />
-                  <Button
-                    icon={ExternalLink}
-                    label={text('打开 SEC 官方档案页', 'Open SEC official filings')}
-                    onPress={() => preview({
-                      title: quickScenarioId === 'nvidia' ? 'SEC EDGAR · NVIDIA' : 'SEC EDGAR · Apple',
-                      url: quickScenarioId === 'nvidia'
-                        ? 'https://www.sec.gov/edgar/browse/?CIK=0001045810'
-                        : 'https://www.sec.gov/edgar/browse/?CIK=0000320193',
-                    })}
-                  />
-                </Group>
-              </View>
-            ) : null}
-          </View>
-
-          {/* Local Interactive Volatility & Drawdown Recovery Simulator */}
-          <RiskScenarioSimulator />
-        </View>
-      ) : null}
-
-      {market.report ? <View style={{ gap: 20 }}>
-        {/* Result Summary & Metadata Dashboard */}
-        <View style={{ gap: 14, padding: 20, borderRadius: 18, backgroundColor: colors.soft, borderLeftWidth: 4, borderLeftColor: oldResult ? colors.muted : colors.accent }}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-            <Type size={16} weight="600">{newsCache?.status === 'unavailable' ? text('暂无可用新闻缓存', 'No available news cache') : newsCache?.status === 'partial' ? text('已取得部分来源', 'Some sources available') : oldResult ? text('旧结果 · 未更新', 'Previous result · not updated') : market.fromCache ? text('本次会话缓存', 'Cached in this session') : text('已获取公开资料', 'Public data retrieved')}</Type>
-            <Badge label={oldResult ? text('需刷新', 'Stale') : text('校验通过', 'Verified')} accent={!oldResult} />
-          </View>
-          {oldResult ? <Type size={13} muted>{text('以下仍是上次成功获取的资料，不代表当前状态。', 'The data below is the last successful result and may not reflect the current state.')}</Type> : null}
-
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-            <MetaCell label={text('提供方', 'Provider')} value={market.report.source.name} />
-            <MetaCell label={text('资料截至（源方）', 'As of (provider)')} value={timestamp(market.report.asOf, text('未提供', 'Not provided'))} />
-            <MetaCell label={newsCache ? text('读取缓存时间', 'Cache read time') : text('本次获取', 'Fetched at')} value={timestamp(market.report.fetchedAt, text('未提供', 'Not provided'))} />
-            <MetaCell label={text('记录条数', 'Records')} value={String(market.report.records.length)} />
-          </View>
-
-          <Type size={12} muted>{market.stale ? text('资料已过期或源方时间较旧，请在允许时刷新。', 'Data has expired or the provider timestamp is old. Refresh when available.') : market.report.freshness === 'unknown' ? text('无法确认资料新鲜度。', 'Data freshness cannot be confirmed.') : text('仍可能存在源方延迟；不保证实时。', 'Provider delays may still apply; real-time data is not guaranteed.')}</Type>
-
-          <Group>
-            <Button icon={ExternalLink} label={text('本次资料来源', 'Source of this result')} onPress={() => preview({ title: market.report!.source.name, url: market.report!.source.referenceUrl ?? market.report!.source.url })} />
-            <Button primary icon={MessageSquare} label={text('用于对话', 'Use in chat')} disabled={!active || loading || market.report.records.length === 0} onPress={openHandoff} />
-          </Group>
-          <Type size={12} muted>{text('选择新对话或历史对话，资料会填入草稿，由你确认发送。', 'Choose a new or existing chat. Review the draft before sending it yourself.')}</Type>
-        </View>
-
-        {newsCache ? <View style={{ gap: 12 }}>
-          <Type size={15} weight="600">{text('各来源采集状态', 'Provider collection status')}</Type>
-          <View style={{ gap: 10 }}>
-            {newsCache.sources.map(source => <View key={source.id} style={{ gap: 8, padding: 16, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-                <Type size={14} weight="600">{source.name}</Type>
-                <Badge
-                  label={source.status === 'ready' ? text('缓存有效', 'Cache available') : source.status === 'stale' ? text('旧缓存', 'Previous cache') : text('暂不可用', 'Unavailable')}
-                  accent={source.status === 'ready'}
-                  tone={source.status === 'unavailable' ? 'danger' : undefined}
+          <View style={{ padding: 18, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, gap: 14 }}>
+            <View style={{ flexDirection: phone ? 'column' : 'row', gap: 10, alignItems: phone ? 'stretch' : 'flex-end' }}>
+              <View style={{ flex: 1 }}>
+                <Input
+                  label={text('搜索全球上市公司（名称或代码）', 'Search global companies (name or ticker)')}
+                  value={companyInput}
+                  onChangeText={setCompanyInput}
+                  onSubmitEditing={handleCompanySearchSubmit}
+                  placeholder={text('例如：英伟达、Apple、特斯拉、腾讯、茅台、NVDA', 'e.g. NVIDIA, Apple, Tesla, Tencent, NVDA')}
                 />
               </View>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
-                <Type size={12} muted selectable>{text('上次成功采集：', 'Last successful collection: ')}{timestamp(source.lastSuccessAt, text('尚无', 'None yet'))}</Type>
-                <Type size={12} muted selectable>{text('最近检查：', 'Last checked: ')}{timestamp(source.lastCheckedAt, text('等待首次采集', 'Awaiting first collection'))}</Type>
-                <Type size={12} muted selectable>{text('下次后台采集计划：', 'Next scheduled collection: ')}{timestamp(source.retryAt, '—')}</Type>
+              <Button primary label={text('搜索公司', 'Search')} onPress={handleCompanySearchSubmit} />
+            </View>
+
+            <View style={{ gap: 8 }}>
+              <Type size={12} muted>{text(`匹配公司（${companyMatches.length} 家，点击切换查看实时行情与 K 线）`, `Matching companies (${companyMatches.length}, tap to view)`)}</Type>
+              {companyMatches.length ? (
+                <Group>
+                  {companyMatches.map(item => (
+                    <Button
+                      key={item.secid}
+                      label={`${text(item.nameZh, item.nameEn)} · ${item.ticker}`}
+                      selected={selectedCompany?.secid === item.secid}
+                      onPress={() => setSelectedCompany(item)}
+                    />
+                  ))}
+                </Group>
+              ) : (
+                <Type size={13} muted>{text('未匹配到该公司，请尝试输入常用英文/中文名或代码（如 Apple、NVDA、腾讯、茅台）。', 'No match found. Try Apple, NVDA, Tencent, or Moutai.')}</Type>
+              )}
+            </View>
+          </View>
+
+          {companyLoading && !companyBundle ? (
+            <View style={{ padding: 32, borderRadius: 18, backgroundColor: colors.soft, alignItems: 'center', gap: 10 }}>
+              <ActivityIndicator color={colors.accent} />
+              <Type size={13} muted>{text('正在加载公司实时行情与 K 线…', 'Loading company quote and K-line...')}</Type>
+            </View>
+          ) : companyError && !companyBundle ? (
+            <View style={{ padding: 20, borderRadius: 16, backgroundColor: colors.soft, gap: 10 }}>
+              <Type weight="600" color={colors.danger}>{text('公司行情读取失败', 'Failed to load company quote')}</Type>
+              <Button label={text('重试', 'Retry')} onPress={() => selectedCompany && setSelectedCompany({ ...selectedCompany })} />
+            </View>
+          ) : companyBundle ? (
+            <View style={{ gap: 16 }}>
+              <View style={{ padding: 20, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, gap: 14 }}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+                  <View style={{ gap: 6 }}>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                      <Type size={22} weight="600">{text(companyBundle.company.nameZh, companyBundle.company.nameEn)}</Type>
+                      <Badge label={companyBundle.company.ticker} accent />
+                      <Badge label={text(companyBundle.company.sectorZh, companyBundle.company.sectorEn)} />
+                    </View>
+                    <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
+                      <Type size={34} mono weight="600" color={trendColor(companyBundle.quote.changePct, theme, colors.ink)} selectable>
+                        {formatNumOrUnclear(companyBundle.quote.price, locale, companyBundle.quote.decimals)}
+                      </Type>
+                      <Type size={15} mono weight="600" color={trendColor(companyBundle.quote.changePct, theme, colors.muted)}>
+                        {formatPctOrUnclear(companyBundle.quote.changePct, locale)}
+                      </Type>
+                      <Type size={12} mono muted>{text('时间：', 'Time: ')}{companyBundle.quote.updatedAtMinute ?? u}</Type>
+                    </View>
+                  </View>
+                  <Button
+                    primary
+                    icon={MessageSquare}
+                    label={text('用于对话', 'Use in chat')}
+                    onPress={() => {
+                      setHandoffError(false);
+                      setHandoffDraft(buildStockAnalysisDraft(companyBundle.quote, companyBundle.series, 'valuation', locale));
+                    }}
+                  />
+                </View>
+
+                <View style={{ flexDirection: phone ? 'column' : 'row', gap: 16, alignItems: 'stretch' }}>
+                  <View style={{ flex: phone ? undefined : 1.5, minWidth: 0 }}>
+                    <StockKlineChart series={companyBundle.series} visibleCount={60} showMa5 showMa10 showMa20 />
+                  </View>
+                  <View style={{ flex: phone ? undefined : 1, minWidth: 0, gap: 8 }}>
+                    <Type size={14} weight="600">{text('核心盘口与估值指标', 'Quote & Valuation')}</Type>
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                      <MetricBox label={text('今开', 'Open')} value={formatNumOrUnclear(companyBundle.quote.open, locale, companyBundle.quote.decimals)} />
+                      <MetricBox label={text('昨收', 'Prev Close')} value={formatNumOrUnclear(companyBundle.quote.preClose, locale, companyBundle.quote.decimals)} />
+                      <MetricBox label={text('最高', 'High')} value={formatNumOrUnclear(companyBundle.quote.high, locale, companyBundle.quote.decimals)} />
+                      <MetricBox label={text('最低', 'Low')} value={formatNumOrUnclear(companyBundle.quote.low, locale, companyBundle.quote.decimals)} />
+                      <MetricBox label={text('成交额', 'Turnover')} value={formatAmountOrUnclear(companyBundle.quote.amountCny, locale)} />
+                      <MetricBox label={text('总市值', 'Market Cap')} value={formatAmountOrUnclear(companyBundle.quote.totalMarketCap, locale)} />
+                      <MetricBox label={text('动态市盈率', 'PE (Dyn)')} value={formatNumOrUnclear(companyBundle.quote.peDynamic, locale)} />
+                      <MetricBox label={text('市净率', 'PB')} value={formatNumOrUnclear(companyBundle.quote.pbRatio, locale)} />
+                    </View>
+                  </View>
+                </View>
               </View>
-              {source.errorCode ? <Type size={13} color={colors.danger}>{source.errorCode === 'rate_limited' ? text('源方正在限流，后台会按允许时间重试。', 'Provider rate limit active. Collection resumes after the allowed time.') : text('最近一次采集未成功，保留此前通过校验的缓存。', 'The latest collection failed. Previously validated data is preserved.')}</Type> : null}
-              <View style={{ alignSelf: 'flex-start' }}><Button icon={ExternalLink} label={text('查看官方来源', 'View official source')} onPress={() => preview({ title: source.name, url: source.url })} /></View>
-            </View>)}
+            </View>
+          ) : null}
+        </View>
+      )
+    ) : query.kind === 'crypto' ? (
+      /* ==================== TAB 2: LIVE CRYPTO K-LINE (BINANCE / OKX) ==================== */
+      <View style={{ gap: 18 }}>
+        {/* Coin Selector Cards - tap any coin to load its intraday K-line immediately */}
+        <View style={{ gap: 12, padding: 18, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <Type size={16} weight="600">{text('选择加密货币（点击直达当日 K 线）', 'Select cryptocurrency (tap for live K-line)')}</Type>
+            <Button label={cryptoLoading ? text('刷新中…', 'Refreshing…') : text('刷新 K 线', 'Refresh')} disabled={cryptoLoading} onPress={() => setCryptoRefreshTick(t => t + 1)} />
+          </View>
+          <Group>
+            {CRYPTO_ASSETS.map(item => (
+              <Button
+                key={item.symbol}
+                label={`${item.symbol} · ${text(item.zh, item.en)}`}
+                selected={cryptoSymbol === item.symbol}
+                onPress={() => setCryptoSymbol(item.symbol)}
+              />
+            ))}
+          </Group>
+        </View>
+
+        {/* Live Crypto Quote + Multi-interval Candlestick Chart */}
+        {cryptoLoading && !cryptoBundle ? (
+          <View style={{ padding: 36, borderRadius: 18, backgroundColor: colors.soft, alignItems: 'center', gap: 10 }}>
+            <ActivityIndicator color={colors.accent} />
+            <Type size={13} muted>{text(`正在加载 ${cryptoSymbol}/USDT 当日实时 K 线…`, `Loading ${cryptoSymbol}/USDT live K-line...`)}</Type>
+          </View>
+        ) : cryptoError && !cryptoBundle ? (
+          <View style={{ padding: 20, borderRadius: 16, backgroundColor: colors.soft, gap: 10 }}>
+            <Type weight="600" color={colors.danger}>{text('实时行情加载失败，请重试', 'Failed to load live crypto K-line')}</Type>
+            <Button primary label={text('重新加载', 'Retry')} onPress={() => setCryptoRefreshTick(t => t + 1)} />
+          </View>
+        ) : cryptoBundle ? (
+          <View style={{ gap: 16 }}>
+            <View style={{ padding: 20, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, gap: 14 }}>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+                <View style={{ gap: 6 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <Type size={22} weight="600">{text(cryptoBundle.ticker.nameZh, cryptoBundle.ticker.nameEn)}</Type>
+                    <Badge label={`${cryptoBundle.ticker.symbol} / USDT`} accent />
+                  </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 12, flexWrap: 'wrap' }}>
+                    <Type size={34} mono weight="600" color={trendColor(cryptoBundle.ticker.changePct, theme, colors.ink)} selectable>
+                      ${formatNumOrUnclear(cryptoBundle.ticker.price, locale, cryptoBundle.ticker.decimals)}
+                    </Type>
+                    <Badge
+                      label={`24h ${formatPctOrUnclear(cryptoBundle.ticker.changePct, locale)}`}
+                      tone={cryptoBundle.ticker.changePct !== null && cryptoBundle.ticker.changePct >= 0 ? 'positive' : 'danger'}
+                    />
+                    <Type size={12} mono muted>{text('更新：', 'Updated: ')}{cryptoBundle.ticker.updatedAtMinute}</Type>
+                  </View>
+                </View>
+                <Button primary icon={MessageSquare} label={text('用于对话', 'Use in chat')} onPress={openCryptoHandoff} />
+              </View>
+
+              {/* K-line Interval & MA Controls */}
+              <View style={{ gap: 10 }}>
+                <Group>
+                  {CRYPTO_INTERVALS.map(opt => (
+                    <Button
+                      key={opt.id}
+                      label={text(opt.zh, opt.en)}
+                      selected={cryptoInterval === opt.id}
+                      onPress={() => setCryptoInterval(opt.id)}
+                    />
+                  ))}
+                </Group>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 }}>
+                  <Group>
+                    <Button label="MA5" selected={cryptoMa5} onPress={() => setCryptoMa5(v => !v)} />
+                    <Button label="MA10" selected={cryptoMa10} onPress={() => setCryptoMa10(v => !v)} />
+                    <Button label="MA20" selected={cryptoMa20} onPress={() => setCryptoMa20(v => !v)} />
+                  </Group>
+                  <Group>
+                    {([30, 60, 90] as const).map(cnt => (
+                      <Button key={cnt} label={text(`${cnt}根`, `${cnt} bars`)} selected={cryptoVisibleCount === cnt} onPress={() => setCryptoVisibleCount(cnt)} />
+                    ))}
+                  </Group>
+                </View>
+              </View>
+
+              {/* High-res SVG K-line + Side 24h Metrics */}
+              <View style={{ flexDirection: phone ? 'column' : 'row', gap: 16, alignItems: 'stretch' }}>
+                <View style={{ flex: phone ? undefined : 1.55, minWidth: 0 }}>
+                  {cryptoLoading ? (
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingBottom: 8 }}>
+                      <ActivityIndicator size="small" color={colors.accent} />
+                      <Type size={12} muted>{text('正在切换 K 线周期…', 'Updating K-line...')}</Type>
+                    </View>
+                  ) : null}
+                  <StockKlineChart
+                    series={cryptoBundle.series}
+                    visibleCount={cryptoVisibleCount}
+                    showMa5={cryptoMa5}
+                    showMa10={cryptoMa10}
+                    showMa20={cryptoMa20}
+                  />
+                </View>
+
+                <View style={{ flex: phone ? undefined : 1, minWidth: 0, gap: 10 }}>
+                  <Type size={14} weight="600">{text('24 小时核心盘口', '24h Market Stats')}</Type>
+                  <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                    <MetricBox label={text('24h 最高', '24h High')} value={formatNumOrUnclear(cryptoBundle.ticker.high24h, locale, cryptoBundle.ticker.decimals)} valueColor={trendColor(1, theme, colors.ink)} />
+                    <MetricBox label={text('24h 最低', '24h Low')} value={formatNumOrUnclear(cryptoBundle.ticker.low24h, locale, cryptoBundle.ticker.decimals)} valueColor={trendColor(-1, theme, colors.ink)} />
+                    <MetricBox label={text('24h 开盘', '24h Open')} value={formatNumOrUnclear(cryptoBundle.ticker.open24h, locale, cryptoBundle.ticker.decimals)} />
+                    <MetricBox label={text('24h 涨跌额', '24h Change')} value={formatNumOrUnclear(cryptoBundle.ticker.change, locale, cryptoBundle.ticker.decimals)} valueColor={trendColor(cryptoBundle.ticker.change, theme, colors.ink)} />
+                    <MetricBox label={text(`24h 成交量(${cryptoBundle.ticker.symbol})`, `24h Vol (${cryptoBundle.ticker.symbol})`)} value={formatAmountOrUnclear(cryptoBundle.ticker.volume24h, locale)} />
+                    <MetricBox label={text('24h 成交额(USDT)', '24h Turnover')} value={formatAmountOrUnclear(cryptoBundle.ticker.quoteVolume24h, locale)} />
+                  </View>
+                </View>
+              </View>
+            </View>
+          </View>
+        ) : null}
+
+        {/* Quick Research Scenarios (All 3 interactive & expandable) */}
+        <View style={{ gap: 12, padding: 20, borderRadius: 18, backgroundColor: colors.soft, borderWidth: 1, borderColor: colors.line }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <Type size={16} weight="600">{text('快捷研究场景', 'Quick research workflows')}</Type>
+            <Badge label={text('点击展开详情', 'Tap for details')} accent />
+          </View>
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={text('查看 NVIDIA 全球公司财报', 'Research NVIDIA financials')}
+              onPress={() => setQuickScenarioId(curr => curr === 'nvidia' ? null : 'nvidia')}
+              style={({ pressed }) => ({ flex: 1, minWidth: 200, padding: 14, borderRadius: 14, backgroundColor: quickScenarioId === 'nvidia' ? colors.accentBg : colors.surface, borderWidth: 1, borderColor: quickScenarioId === 'nvidia' ? colors.accent : colors.line, gap: 6, opacity: pressed ? 0.72 : 1 })}
+            >
+              <Badge label={text('公司研究', 'Company')} accent />
+              <Type size={14} weight="600">{text('NVIDIA · 英伟达财报速查', 'NVIDIA · Financials & filings')}</Type>
+              <Type size={12} muted>{text('点击展开核心财务指标并一键直达行情', 'Tap to inspect key metrics & live chart')}</Type>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={text('查看 Apple 全球公司财报', 'Research Apple financials')}
+              onPress={() => setQuickScenarioId(curr => curr === 'apple' ? null : 'apple')}
+              style={({ pressed }) => ({ flex: 1, minWidth: 200, padding: 14, borderRadius: 14, backgroundColor: quickScenarioId === 'apple' ? colors.accentBg : colors.surface, borderWidth: 1, borderColor: quickScenarioId === 'apple' ? colors.accent : colors.line, gap: 6, opacity: pressed ? 0.72 : 1 })}
+            >
+              <Badge label={text('公司研究', 'Company')} accent />
+              <Type size={14} weight="600">{text('Apple · 苹果核心财报', 'Apple · Financial highlights')}</Type>
+              <Type size={12} muted>{text('点击展开业务结构与估值关注重点', 'Tap to inspect revenue mix & valuation')}</Type>
+            </Pressable>
+
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={text('展开美联储与欧洲央行宏观政策追踪', 'Expand Fed & ECB macro tracking')}
+              onPress={() => setQuickScenarioId(curr => curr === 'macro' ? null : 'macro')}
+              style={({ pressed }) => ({ flex: 1, minWidth: 200, padding: 14, borderRadius: 14, backgroundColor: quickScenarioId === 'macro' ? colors.accentBg : colors.surface, borderWidth: 1, borderColor: quickScenarioId === 'macro' ? colors.accent : colors.line, gap: 6, opacity: pressed ? 0.72 : 1 })}
+            >
+              <Badge label={text('宏观政策', 'Macro')} accent={quickScenarioId === 'macro'} />
+              <Type size={14} weight="600">{text('美联储 / 欧洲央行最新动态', 'Fed & ECB policy tracker')}</Type>
+              <Type size={12} muted>{text('点击展开利率、通胀与流动性核心关注点', 'Tap to expand rates, inflation & liquidity brief')}</Type>
+            </Pressable>
+          </View>
+
+          {quickScenarioId ? (
+            <View style={{ padding: 16, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.accent, gap: 12 }}>
+              <Type size={15} weight="600">
+                {quickScenarioId === 'nvidia'
+                  ? text('NVIDIA Corp.（NVDA）研究要点', 'NVIDIA Corp. (NVDA) Research Brief')
+                  : quickScenarioId === 'apple'
+                    ? text('Apple Inc.（AAPL）研究要点', 'Apple Inc. (AAPL) Research Brief')
+                    : text('宏观政策追踪（美联储 FOMC & 欧洲央行 ECB）', 'Macro Policy Tracker (Fed FOMC & ECB)')}
+              </Type>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                {quickScenarioId === 'macro' ? (
+                  <>
+                    <MetricBox label={text('利率路径', 'Rate Path')} value={text('关注联邦基金利率点阵图与欧央行存款机制利率', 'Track Fed dot plot & ECB deposit facility rate')} />
+                    <MetricBox label={text('核心通胀', 'Core Inflation')} value={text('追踪美国核心 PCE / CPI 与欧元区调和 CPI', 'Track US Core PCE/CPI & Eurozone HICP')} />
+                    <MetricBox label={text('就业与流动性', 'Labor & Liquidity')} value={text('非农新增就业、失业率与缩表(QT)节奏', 'Non-farm payrolls, unemployment & QT pace')} />
+                  </>
+                ) : (
+                  <>
+                    <MetricBox label={text('核心财务维度', 'Core metrics')} value={text('营收 · 净利润 · 经营现金流 · 总资产 · 总负债', 'Revenue · Net income · Cash flow · Assets')} />
+                    <MetricBox
+                      label={text('重点关注方向', 'Focus areas')}
+                      value={quickScenarioId === 'nvidia'
+                        ? text('数据中心收入占比、毛利率变动、大客户集中度与产能周期', 'Data Center mix, gross margin, customer concentration')
+                        : text('硬件与服务业务结构、毛利率、回购分红现金流及地区营收', 'Product vs Services mix, gross margin & buybacks')}
+                    />
+                  </>
+                )}
+              </View>
+              <Group>
+                {quickScenarioId === 'macro' ? (
+                  <Button primary label={text('进入新闻热点查看央行动态', 'Open Central Bank News')} onPress={() => { setQuickScenarioId(null); choose({ kind: 'news', topic: 'central_banks' }); }} />
+                ) : (
+                  <Button primary label={text('查看实时股价与 K 线', 'View Live Quote & K-line')} onPress={() => openCompanies(quickScenarioId === 'nvidia' ? 'NVIDIA' : 'Apple')} />
+                )}
+                <Button
+                  icon={MessageSquare}
+                  label={text('带入小Q深度提问', 'Ask Q in chat')}
+                  onPress={() => {
+                    setHandoffError(false);
+                    setHandoffDraft(
+                      quickScenarioId === 'macro'
+                        ? text('请帮我梳理近期美联储与欧洲央行的核心货币政策立场、通胀与就业数据走势，以及对美债收益率和风险资产的潜在影响。', 'Summarize recent Fed and ECB monetary policy stances, inflation/labor trends, and market implications.')
+                        : quickScenarioId === 'nvidia'
+                          ? text('请帮我拆解英伟达（NVDA）的核心业务结构、数据中心增长逻辑、毛利率变化与主要竞争风险。', 'Analyze NVIDIA (NVDA) revenue mix, data center growth, margins and key risks.')
+                          : text('请帮我拆解苹果（AAPL）的硬件与服务业务结构、毛利率表现、现金流回购策略及主要风险。', 'Analyze Apple (AAPL) product/services mix, margins, capital return and key risks.'),
+                    );
+                  }}
+                />
+              </Group>
+            </View>
+          ) : null}
+        </View>
+
+        <RiskScenarioSimulator />
+      </View>
+    ) : (
+      /* ==================== TAB 3: NEWS THEMES (NO QUERY PANEL / NO SOURCE LABELS) ==================== */
+      <View style={{ gap: 18 }}>
+        <View style={{ gap: 14, padding: 20, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <Type size={16} weight="600">{text('选择热点主题', 'Choose a topic')}</Type>
+            <Button label={loading ? text('正在刷新…', 'Refreshing…') : text('刷新热点', 'Refresh news')} disabled={!active || loading || market.coolingDown} onPress={market.run} />
+          </View>
+          <Group>
+            {([['central_banks', '央行动态', 'Central banks'], ['fed', '美联储', 'Federal Reserve'], ['markets', '金融市场', 'Markets'], ['crypto', '加密资产', 'Crypto'], ['technology', '科技', 'Technology']] as const).map(([topic, zh, en]) => (
+              <Button key={topic} label={text(zh, en)} selected={query.kind === 'news' && query.topic === topic} onPress={() => choose({ kind: 'news', topic })} />
+            ))}
+          </Group>
+          {loading ? <Type size={13} color={colors.accent}>{text('正在读取最新热点…', 'Loading latest headlines...')}</Type> : null}
+          {market.phase === 'error' ? <Type size={14} color={colors.danger}>{marketErrorText(market.error, locale)}</Type> : null}
+        </View>
+
+        {market.report ? <View style={{ gap: 18 }}>
+          <View style={{ gap: 12, padding: 18, borderRadius: 16, backgroundColor: colors.soft, borderLeftWidth: 4, borderLeftColor: oldResult ? colors.muted : colors.accent }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <Type size={16} weight="600">{newsCache?.status === 'unavailable' ? text('暂无可用新闻缓存', 'No available news cache') : newsCache?.status === 'partial' ? text('已取得部分热点', 'Partial headlines loaded') : oldResult ? text('旧结果 · 未更新', 'Previous result · not updated') : text('最新热点已就绪', 'Headlines ready')}</Type>
+              <Button primary icon={MessageSquare} label={text('用于对话', 'Use in chat')} disabled={!active || loading || market.report.records.length === 0} onPress={openNewsHandoff} />
+            </View>
+            <Type size={12} mono muted>{text('更新时间：', 'Updated: ')}{timestamp(market.report.fetchedAt, u)} · {text(`共 ${market.report.records.length} 条`, `${market.report.records.length} items`)}</Type>
+          </View>
+
+          {!market.report.records.length ? (
+            <View style={{ padding: 18, borderRadius: 14, backgroundColor: colors.soft }}>
+              <Type muted>{text('当前暂无可展示的热点记录，可稍后点击刷新热点。', 'No headlines available yet. Tap Refresh news later.')}</Type>
+            </View>
+          ) : (
+            <ResultRecords report={market.report} />
+          )}
+
+          <View style={{ gap: 6, padding: 12, borderRadius: 12, backgroundColor: colors.soft }}>
+            {market.report.limitations.map(item => <Type key={item} size={12} muted>• {marketLimitationText(item, locale)}</Type>)}
           </View>
         </View> : null}
+      </View>
+    )}
 
-        {!market.report.records.length ? <View style={{ padding: 18, borderRadius: 14, backgroundColor: colors.soft }}><Type muted>{newsCache?.status === 'unavailable' ? text('尚无可展示的成功缓存；不会把读取失败当作“没有新闻”。可按上方计划稍后刷新。', 'No successful cache is available. A failed read does not mean there is no news. Refresh after the scheduled collection.') : text('此次查询没有返回记录。', 'No records returned by this query.')}</Type></View> : <ResultRecords report={market.report} preview={preview} />}
-
-        <View style={{ gap: 6, padding: 14, borderRadius: 12, backgroundColor: colors.soft }}>{market.report.limitations.map(item => <Type key={item} size={12} muted>• {marketLimitationText(item, locale)}</Type>)}</View>
-
-        <View style={{ gap: 10, alignItems: 'flex-start' }}>
-          <Button primary icon={MessageSquare} label={text('用于对话', 'Use in chat')} disabled={!active || loading || market.report.records.length === 0} onPress={openHandoff} />
-        </View>
-      </View> : null}
-    </>}
-
-    <Sheet visible={active && Boolean(handoffReport)} title={text('选择对话', 'Choose a chat')} onClose={closeHandoff}>
-      <Type muted>{text('只带入这次查询的公开资料。不会自动发送，也不会覆盖已有草稿。', 'Use only this public result. Nothing is sent automatically and existing drafts are preserved.')}</Type>
+    <Sheet visible={active && Boolean(handoffDraft)} title={text('选择对话', 'Choose a chat')} onClose={closeHandoff}>
+      <Type muted>{text('资料会填入草稿，不会自动发送，也不会覆盖已有草稿。', 'Material fills the draft; nothing is sent automatically and existing drafts are preserved.')}</Type>
       <Button primary icon={MessageSquare} label={handoffBusy ? text('正在准备草稿…', 'Preparing draft…') : text('新建小Q对话', 'New chat with Q')} disabled={handoffBusy || historyBusy} onPress={() => void sendToChat()} />
       <Type weight="600">{text('历史对话', 'Existing chats')}</Type>
       {!signedIn ? <Type muted>{text('登录后可选择历史对话；也可先新建对话。', 'Sign in to use chat history, or start a new chat.')}</Type> : null}
@@ -705,29 +804,6 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
       {signedIn && !historyBusy && !historyError && !conversations.length ? <Type muted>{text('暂无可用的普通 AI 对话；本地记录和插件对话不在此列。', 'No ordinary AI chats available. Local records and plugin chats are excluded.')}</Type> : null}
       {hasMoreHistory ? <Button label={text('加载更多对话', 'Load more chats')} disabled={handoffBusy || historyBusy} onPress={() => onLoadHistory?.(true)} /> : null}
       {handoffError ? <Type color={colors.danger}>{text('未能带入资料。请先处理未发送的草稿或进行中的对话；也可重新读取历史后再试。', 'Could not prepare the draft. Finish any ongoing chat or unsent draft, or reload history and retry.')}</Type> : null}
-    </Sheet>
-
-    <Sheet visible={active && sourceDetails} title={text('来源与可用范围', 'Sources and availability')} onClose={() => setSourceDetails(false)}>
-      <Type size={14} muted>{text('公开网址不等于业务已连接。来源只有在查询成功后才显示获取时间；本页不读取账户、凭据或个人财务资料。', 'A public URL does not establish a connection. A fetch time appears only after a successful query. This page does not read accounts, credentials or personal financial records.')}</Type>
-      <Row title="Chainlink · Ethereum" subtitle={text('公开链上只读参考价；无需钱包或交易，来源更新时间与获取时间分开显示。', 'Public on-chain reference prices, read-only without a wallet or transaction. Source update and retrieval times are shown separately.')} onPress={() => preview({ title: 'Chainlink Data Feeds', url: 'https://docs.chain.link/data-feeds/using-data-feeds' })} />
-      <Row title="Wikidata" subtitle={text('全球公司候选与交易所记录；目录不完整，当前上市状态未经独立核验。', 'Global issuer candidates and exchange records; incomplete directory and unverified current listing status.')} onPress={() => preview({ title: 'Wikidata', url: 'https://www.wikidata.org/' })} />
-      <Row title="SEC EDGAR" subtitle={text('按需查询 EDGAR 主体目录、申报及标准年度财务数据；不覆盖全球全部财报。', 'On-demand EDGAR issuer directory, filings and standard annual financial facts; global reports are not fully covered.')} onPress={() => preview({ title: 'SEC EDGAR', url: 'https://www.sec.gov/search-filings/edgar-application-programming-interfaces' })} />
-      <Row title={text('美联储 / 欧洲央行 / GDELT', 'Federal Reserve / ECB / GDELT')} subtitle={text('小Q后台采集官方RSS与GDELT元数据，共享缓存、独立来源状态；央行动态与原三类新闻分开，未抓取文章全文。', 'Q collects official RSS and GDELT metadata with a shared cache and separate source status. Central-bank releases stay separate from the three GDELT topics. Article bodies are not fetched.')} last />
-      <Type size={16} weight="600">{text('需官方权限，未连接', 'Official access required · Not connected')}</Type>
-      {externalProviders.map(provider => <Row key={provider.name[1]} title={text(provider.name[0], provider.name[1])} subtitle={`${text('需官方权限，未连接', 'Official access required · Not connected')}\n${publicHost(provider.url)}`} onPress={() => preview({ title: text(provider.name[0], provider.name[1]), url: provider.url })} last />)}
-      <Type size={13} muted>{text('官方账号、订阅与数据展示许可须另行确认，本页不提供密钥输入或自动授权。', 'Official accounts, subscriptions and display permissions require separate confirmation. This page has no key-entry or automatic authorization flow.')}</Type>
-    </Sheet>
-
-    <Sheet visible={active && Boolean(outbound)} title={text('打开外部来源', 'Open external source')} onClose={() => setOutbound(null)}>
-      {outbound ? <>
-        <Type weight="600">{outbound.title}</Type>
-        <Type>{text('即将打开的域名：', 'Destination hostname: ')}{publicHost(outbound.url) ?? text('无效链接', 'Invalid link')}</Type>
-        <Type selectable size={13} muted>{outbound.url}</Type>
-        <Type size={13} muted>{text('由外部网站提供内容。打开链接不会验证其业务已接入小Q；本页不自动抓取文章全文。', 'Content is provided by an external website. Opening it does not establish an integration with Q. This page does not automatically fetch article bodies.')}</Type>
-        {linkError ? <Type color={colors.danger}>{text('无法打开链接，请重试或复制上方地址。', 'Could not open the link. Retry or copy the address above.')}</Type> : null}
-        <Button primary icon={ExternalLink} label={text('继续打开', 'Continue to website')} disabled={!publicHost(outbound.url)} onPress={() => void openLink()} />
-        <Button label={text('返回', 'Back')} onPress={() => setOutbound(null)} />
-      </> : null}
     </Sheet>
   </Page>;
 }

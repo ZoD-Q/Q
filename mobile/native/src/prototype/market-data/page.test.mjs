@@ -1,9 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
-import * as core from './core.ts';
+
+const resolver = registerHooks({ resolve(specifier, context, next) {
+  if (context.parentURL?.includes('/prototype/') && specifier.startsWith('.') && !/\.[a-z]+$/i.test(specifier)) return next(specifier + '.ts', context);
+  return next(specifier, context);
+} });
+const core = await import('./core.ts');
+const wealthCleanse = await import('../wealth/cleanse.ts');
+const { CRYPTO_ASSETS, GLOBAL_COMPANIES, matchGlobalCompanies } = await import('./crypto-kline.ts');
+test.after(() => resolver.deregister());
 
 const noop = () => {};
 const jsx = (type, props) => ({ type, props });
@@ -60,13 +69,17 @@ function harness({ locale = 'zh', analyze = async () => true, result = report(),
       }
     },
   };
-  const design = { ...Object.fromEntries(['Page', 'Row', 'Sheet', 'Type'].map(name => [name, name])),
-    useDesign: () => ({ colors: {}, locale, text: (zh, en) => locale === 'zh' ? zh : en }) };
+  const design = { ...Object.fromEntries(['Input', 'Page', 'Row', 'Sheet', 'Type'].map(name => [name, name])),
+    useDesign: () => ({ colors: {}, theme: 'light', phone: false, locale, text: (zh, en) => locale === 'zh' ? zh : en }) };
   const imports = {
     react, 'react/jsx-runtime': { jsx, jsxs: jsx },
-    'react-native': { View: 'View', Pressable: 'Pressable', Linking: { openURL: async url => openedUrls.push(url) } },
+    'react-native': { ActivityIndicator: 'ActivityIndicator', View: 'View', Pressable: 'Pressable', Linking: { openURL: async url => openedUrls.push(url) } },
+    'expo/fetch': { fetch: async () => { throw new Error('offline'); } },
     'lucide-react-native': { ExternalLink: 'ExternalLink', MessageSquare: 'MessageSquare' },
     '../design': design, './core': core, '../company-research/page': { CompanyResearchPanel: 'CompanyResearchPanel' },
+    '../wealth/cleanse': wealthCleanse,
+    '../wealth/kline-chart': { StockKlineChart: 'StockKlineChart' },
+    './crypto-kline': { CRYPTO_ASSETS, GLOBAL_COMPANIES, matchGlobalCompanies, fetchCryptoBundle: async () => { throw new Error('offline'); }, fetchGlobalCompanyBundle: async () => { throw new Error('offline'); } },
     './use-market-data': { useMarketData(selected, enabled) {
       marketSelections.push({ selected, enabled });
       return { report: result && core.marketQueryKey(selected) === core.marketQueryKey(result.query) ? result : null, phase: 'ready', stale: false, fromCache: false,
@@ -131,12 +144,12 @@ test('company navigation opens company research directly and passes its conditio
   }
 });
 
-test('Web Fed selection reads Q cache instead of asking the user to switch platforms', () => {
+test('Web Fed selection reads Q cache directly without source-details clutter', () => {
   const h = harness({ locale: 'en', platform: 'web', result: null, market: { phase: 'idle' } });
   const all = h.render();
   assert.ok(!all.some(node => String(node.props.children).includes('does not allow direct cross-origin browser reads')));
   assert.ok(all.some(node => buttonName(node) === 'Refresh news'));
-  assert.ok(all.some(node => String(node.props.children).includes('shared cache')));
+  assert.ok(!all.some(node => buttonName(node) === 'Data sources'));
   assert.equal(h.analyses.length, 0);
 });
 
@@ -148,33 +161,28 @@ function centralCache(status = 'partial') {
       { id: 'ecb', name: 'European Central Bank', url: 'https://www.ecb.europa.eu/rss/press.html', status: status === 'ready' ? 'ready' : 'unavailable', last_checked_at: '2026-11-05T01:59:00Z', last_success_at: status === 'ready' ? '2026-11-05T01:59:00Z' : null, retry_at: '2026-11-05T02:04:00Z', error_code: status === 'ready' ? null : 'timeout' },
     ] }, { kind: 'news', topic: 'central_banks' });
 }
-test('partial central-bank results show each source status and explicit collection time', () => {
+test('partial central-bank results show status header and allow AI handoff', () => {
   for (const locale of ['zh', 'en']) {
     const h = harness({ locale, result: centralCache(), selectedTopic: 'central_banks' });
     const all = h.render();
-    assert.ok(all.some(node => node.props.children === (locale === 'zh' ? '已取得部分来源' : 'Some sources available')));
-    assert.ok(all.some(node => node.props.children === (locale === 'zh' ? '各来源采集状态' : 'Provider collection status')));
-    assert.ok(all.some(node => String(node.props.children).includes(locale === 'zh' ? '不代表全网' : 'not global')));
+    assert.ok(all.some(node => node.props.children === (locale === 'zh' ? '已取得部分热点' : 'Partial headlines loaded')));
     assert.ok(h.button(locale === 'zh' ? '用于对话' : 'Use in chat'));
   }
 });
-test('unavailable cache does not claim there is no news or offer AI handoff', () => {
+test('unavailable cache does not offer AI handoff', () => {
   const h = harness({ locale: 'en', result: centralCache('unavailable'), selectedTopic: 'central_banks' });
   const all = h.render();
   assert.ok(all.some(node => node.props.children === 'No available news cache'));
-  assert.ok(all.some(node => String(node.props.children).includes('A failed read does not mean there is no news')));
   assert.ok(all.filter(node => buttonName(node) === 'Use in chat').every(node => node.props.disabled));
 });
 
-test('the result header pairs Use in chat with its source before all records, with native-sized buttons', () => {
+test('the result header shows Use in chat before all records, with native-sized buttons', () => {
   for (const locale of ['zh', 'en']) {
     const h = harness({ locale });
-    const all = h.render(), sourceLabel = locale === 'zh' ? '本次资料来源' : 'Source of this result';
+    const all = h.render();
     const useLabel = locale === 'zh' ? '用于对话' : 'Use in chat';
-    const group = all.find(node => node.type?.name === 'Group' && nodes(node).some(child => buttonName(child) === sourceLabel));
-    assert.ok(group);
-    const paired = nodes(group).find(node => buttonName(node) === useLabel);
-    assert.ok(paired, 'the action is next to the result source, not only below the record list');
+    const paired = all.find(node => buttonName(node) === useLabel);
+    assert.ok(paired, 'the action appears in the result header');
     assert.ok(all.indexOf(paired) < all.findIndex(node => node.type?.name === 'ResultRecords'));
     const native = paired.type(paired.props);
     assert.equal(native.props.accessibilityRole, 'button');
