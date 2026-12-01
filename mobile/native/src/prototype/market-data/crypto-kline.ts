@@ -195,6 +195,7 @@ async function fetchJsonWithTimeout(url: string, transport: typeof fetch, signal
       method: 'GET',
       credentials: 'omit',
       cache: 'no-store',
+      referrerPolicy: 'no-referrer',
       signal: ctrl.signal,
     });
     if (!res.ok) throw new Error(`HTTP_${res.status}`);
@@ -357,7 +358,7 @@ const TOPIC_TAG_ZH: Record<LiveNewsTopic, string> = {
 
 const ANN_TYPE_BY_TOPIC: Record<LiveNewsTopic, string> = {
   central_banks: 'SHA',
-  fed: 'HKA',
+  fed: 'SHA',
   markets: 'A',
   crypto: 'SZA',
   technology: 'KCB',
