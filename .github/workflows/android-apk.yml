@@ -143,27 +143,41 @@ jobs:
           APKSIGNER=$(find "$ANDROID_HOME" -name apksigner -type f 2>/dev/null | sort | tail -1)
           "$APKSIGNER" verify --print-certs "$GITHUB_WORKSPACE/xiaoq.apk" | head -5
 
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          VERSION="${{ inputs.version }}"
-          if [ -z "$VERSION" ]; then
-            VERSION=$(python3 -c "import json;print(json.load(open('mobile/native/package.json'))['version'])")
-          fi
-          TAG="apk-${VERSION}-${GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" "$GITHUB_WORKSPACE/xiaoq.apk" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "灏廞 Android ${VERSION} (${GITHUB_RUN_NUMBER})" \
-            --notes "API: ${{ inputs.api_url }}
-          Build: ${GITHUB_SHA}
-          瀹夎璇存槑锛氫笅杞?APK锛屽厑璁糕€滃畨瑁呮湭鐭ュ簲鐢ㄢ€濓紝瀹夎鍚庢墦寮€鍗冲彲銆?
-          echo "release tag: $TAG"
-
       - uses: actions/upload-artifact@v4
         with:
           name: xiaoq-apk
           path: xiaoq.apk
           retention-days: 30
 
+      - name: Upload APK to download host
+        env:
+          KEY: ${{ secrets.Q_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.Q_SSH_KNOWN_HOSTS }}
+          HOST: ${{ secrets.Q_SSH_HOST }}
+          USER: ${{ secrets.Q_SSH_USER }}
+          PORT: ${{ secrets.Q_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          port="${PORT:-22}"
+          scp -i ~/.ssh/id_deploy -P "$port" -o BatchMode=yes "$GITHUB_WORKSPACE/xiaoq.apk" "$USER@$HOST:/var/www/q-download/xiaoq.apk"
+          ssh -i ~/.ssh/id_deploy -p "$port" -o BatchMode=yes "$USER@$HOST" "chmod 0644 /var/www/q-download/xiaoq.apk && ls -l /var/www/q-download/xiaoq.apk"
+          echo "uploaded to download host"
+
+      - name: Publish GitHub Release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          API_URL: ${{ inputs.api_url }}
+        run: |
+          set -euo pipefail
+          VERSION=$(python3 -c "import json;print(json.load(open('mobile/native/package.json'))['version'])")
+          printf 'API: %s\nBuild: %s\n' "$API_URL" "$GITHUB_SHA" > "$RUNNER_TEMP/notes.md"
+          gh release create "apk-${VERSION}-${GITHUB_RUN_NUMBER}" "$GITHUB_WORKSPACE/xiaoq.apk" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "xiaoq-android-${VERSION}-${GITHUB_RUN_NUMBER}" \
+            --notes-file "$RUNNER_TEMP/notes.md"
