@@ -622,19 +622,53 @@ export function parseTiantianFundDetail(
   holdingsRaw: unknown,
   expectedCode: string,
   nowMs: number = Date.now(),
+  summaryFallbackRaw?: unknown,
+  fallbackName?: string,
 ): FundSnapshot {
   const baseRoot = asRecord(baseRaw);
   const base = asRecord(baseRoot?.Datas);
-  if (!base) throw new Error('INVALID_FUND_PAYLOAD');
-
-  const code = cleanText(base.FCODE, 12) ?? expectedCode;
-  const name = cleanText(base.SHORTNAME, 64);
-  if (!name) throw new Error('INVALID_FUND_NAME');
+  const fallbackRoot = asRecord(summaryFallbackRaw);
+  const fallbackList = Array.isArray(fallbackRoot?.Datas) ? fallbackRoot.Datas : [];
+  const fallback = asRecord(fallbackList.find(item => asRecord(item)?.FCODE === expectedCode) ?? fallbackList[0]);
 
   const unclearFields = new Set<string>();
   let droppedAnomaly = 0;
   let droppedInvalid = 0;
   let droppedDuplicate = 0;
+
+  // Cleanse historical NAV list first so it can also act as a fallback for latest NAV
+  const histRoot = asRecord(historyRaw);
+  const histRows = Array.isArray(histRoot?.Datas) ? histRoot.Datas : [];
+  const navByDate = new Map<string, { epochMs: number; point: FundNavPoint }>();
+  for (const rowRaw of histRows) {
+    const row = asRecord(rowRaw);
+    if (!row) { droppedInvalid += 1; continue; }
+    const d = normalizeMinuteTimestamp(row.FSRQ, nowMs);
+    const nav = parseFiniteNumber(row.DWJZ, { positive: true, max: 10000 });
+    if (!d || nav.value === null) {
+      if (nav.anomaly) droppedAnomaly += 1; else droppedInvalid += 1;
+      continue;
+    }
+    const acc = parseFiniteNumber(row.LJJZ, { positive: true, max: 10000 });
+    const chg = parseFiniteNumber(row.JZZZL, { min: -50, max: 50 });
+    if (navByDate.has(d.formatted)) droppedDuplicate += 1;
+    navByDate.set(d.formatted, {
+      epochMs: d.epochMs,
+      point: {
+        date: d.formatted,
+        unitNav: nav.value,
+        accNav: acc.value,
+        dailyChangePct: chg.value,
+      },
+    });
+  }
+  const history = [...navByDate.values()].sort((a, b) => a.epochMs - b.epochMs).map(x => x.point);
+  const latestHist = history.at(-1) ?? null;
+
+  if (!base && !fallback && !latestHist) throw new Error('INVALID_FUND_PAYLOAD');
+
+  const code = cleanText(base?.FCODE ?? fallback?.FCODE, 12) ?? expectedCode;
+  const name = cleanText(base?.SHORTNAME ?? fallback?.SHORTNAME ?? fallbackName, 64) ?? code;
 
   const pickNum = (val: unknown, label: string, opts: { min?: number; max?: number; positive?: boolean } = {}) => {
     const parsed = parseFiniteNumber(val, opts);
@@ -662,62 +696,34 @@ export function parseTiantianFundDetail(
     return `${Math.round(r)}/${Math.round(t)}`;
   };
 
-  const unitNav = pickNum(base.DWJZ, '单位净值', { positive: true, max: 10000 });
-  const accNav = pickNum(base.LJJZ, '累计净值', { positive: true, max: 10000 });
-  const navDateParsed = normalizeMinuteTimestamp(base.FSRQ, nowMs);
+  const unitNav = pickNum(base?.DWJZ ?? fallback?.NAV ?? latestHist?.unitNav, '单位净值', { positive: true, max: 10000 });
+  const accNav = pickNum(base?.LJJZ ?? fallback?.ACCNAV ?? latestHist?.accNav, '累计净值', { positive: true, max: 10000 });
+  const navDateParsed = normalizeMinuteTimestamp(base?.FSRQ ?? fallback?.PDATE ?? latestHist?.date, nowMs);
   if (!navDateParsed) unclearFields.add('净值日期');
-  const dailyChangePct = pickNum(base.RZDF, '日涨跌幅', { min: -50, max: 50 });
+  const dailyChangePct = pickNum(base?.RZDF ?? fallback?.NAVCHGRT ?? latestHist?.dailyChangePct, '日涨跌幅', { min: -50, max: 50 });
 
-  const return1m = pickNum(base.SYL_Y, '近1月收益', { min: -100, max: 1000 });
-  const rank1m = formatRank(base.RANKM, base.MSC, '近1月排名');
-  const return3m = pickNum(base.SYL_3Y, '近3月收益', { min: -100, max: 1000 });
-  const rank3m = formatRank(base.RANKQ, base.QSC, '近3月排名');
-  const return6m = pickNum(base.SYL_6Y, '近6月收益', { min: -100, max: 2000 });
-  const rank6m = formatRank(base.RANKHY, base.HYSC, '近6月排名');
-  const return1y = pickNum(base.SYL_1N, '近1年收益', { min: -100, max: 5000 });
-  const rank1y = formatRank(base.RANKY, base.YSC, '近1年排名');
+  const return1m = pickNum(base?.SYL_Y, '近1月收益', { min: -100, max: 1000 });
+  const rank1m = formatRank(base?.RANKM, base?.MSC, '近1月排名');
+  const return3m = pickNum(base?.SYL_3Y, '近3月收益', { min: -100, max: 1000 });
+  const rank3m = formatRank(base?.RANKQ, base?.QSC, '近3月排名');
+  const return6m = pickNum(base?.SYL_6Y, '近6月收益', { min: -100, max: 2000 });
+  const rank6m = formatRank(base?.RANKHY, base?.HYSC, '近6月排名');
+  const return1y = pickNum(base?.SYL_1N, '近1年收益', { min: -100, max: 5000 });
+  const rank1y = formatRank(base?.RANKY, base?.YSC, '近1年排名');
 
-  const riskRaw = cleanText(base.RISKLEVEL, 8);
+  const riskRaw = cleanText(base?.RISKLEVEL, 8);
   const riskLevel = riskRaw && FUND_RISK_MAP[riskRaw] ? FUND_RISK_MAP[riskRaw] : null;
   if (!riskLevel) unclearFields.add('风险等级');
 
-  const buyStatus = pickText(base.SGZT, '申购状态', 24);
-  const redeemStatus = pickText(base.SHZT, '赎回状态', 24);
-  const sourceFeeRate = pickText(base.SOURCERATE, '原申购费率', 16);
-  const discountFeeRate = pickText(base.RATE, '折后费率', 16);
-  const minPurchaseCny = pickNum(base.MINSG, '起购金额', { min: 0, max: 1e9 });
-  const fundSizeCny = pickNum(base.ENDNAV, '最新规模', { min: 0, max: MAX_AMOUNT });
-  const company = pickText(base.JJGS, '基金公司', 48);
-  const manager = pickText(base.JJJL, '基金经理', 48);
-  const fundType = pickText(base.FTYPE, '基金类型', 24);
-
-  // Cleanse historical NAV list
-  const histRoot = asRecord(historyRaw);
-  const histRows = Array.isArray(histRoot?.Datas) ? histRoot.Datas : [];
-  const navByDate = new Map<string, { epochMs: number; point: FundNavPoint }>();
-  for (const rowRaw of histRows) {
-    const row = asRecord(rowRaw);
-    if (!row) { droppedInvalid += 1; continue; }
-    const d = normalizeMinuteTimestamp(row.FSRQ, nowMs);
-    const nav = parseFiniteNumber(row.DWJZ, { positive: true, max: 10000 });
-    if (!d || nav.value === null) {
-      if (nav.anomaly) droppedAnomaly += 1; else droppedInvalid += 1;
-      continue;
-    }
-    const acc = parseFiniteNumber(row.LJJZ, { positive: true, max: 10000 });
-    const chg = parseFiniteNumber(row.JZZZL, { min: -50, max: 50 });
-    if (navByDate.has(d.formatted)) droppedDuplicate += 1;
-    navByDate.set(d.formatted, {
-      epochMs: d.epochMs,
-      point: {
-        date: d.formatted,
-        unitNav: nav.value,
-        accNav: acc.value,
-        dailyChangePct: chg.value,
-      },
-    });
-  }
-  const history = [...navByDate.values()].sort((a, b) => a.epochMs - b.epochMs).map(x => x.point);
+  const buyStatus = pickText(base?.SGZT, '申购状态', 24);
+  const redeemStatus = pickText(base?.SHZT, '赎回状态', 24);
+  const sourceFeeRate = pickText(base?.SOURCERATE, '原申购费率', 16);
+  const discountFeeRate = pickText(base?.RATE, '折后费率', 16);
+  const minPurchaseCny = pickNum(base?.MINSG, '起购金额', { min: 0, max: 1e9 });
+  const fundSizeCny = pickNum(base?.ENDNAV, '最新规模', { min: 0, max: MAX_AMOUNT });
+  const company = pickText(base?.JJGS, '基金公司', 48);
+  const manager = pickText(base?.JJJL, '基金经理', 48);
+  const fundType = pickText(base?.FTYPE, '基金类型', 24);
 
   // Cleanse top holdings
   const holdRoot = asRecord(holdingsRaw);

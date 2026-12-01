@@ -216,21 +216,29 @@ export async function fetchFundBundle(code: string, options: WealthFetchOptions)
   if (hit) return hit;
 
   const baseUrl = `https://fundmobapi.eastmoney.com/FundMApi/FundBaseTypeInformation.ashx?FCODE=${code}&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0`;
+  const summaryUrl = `https://fundmobapi.eastmoney.com/FundMNewApi/FundMNFInfo?Fcodes=${code}&pageIndex=1&pageSize=5&plat=Android&appType=ttjj&product=EFund&Version=1&deviceid=Wap`;
   const histUrl = `https://fundmobapi.eastmoney.com/FundMNewApi/FundMNHisNetList?FCODE=${code}&IsShareNet=true&pageIndex=1&pagesize=60&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0`;
   const holdUrl = `https://fundmobapi.eastmoney.com/FundMNewApi/FundMNInverstPosition?FCODE=${code}&deviceid=Wap&plat=Wap&product=EFund&version=2.0.0`;
 
-  const [baseRes, histRes, holdRes] = await Promise.allSettled([
+  const [baseRes, summaryRes, histRes, holdRes] = await Promise.allSettled([
     boundedFetchJson(baseUrl, options),
+    boundedFetchJson(summaryUrl, options),
     boundedFetchJson(histUrl, options),
     boundedFetchJson(holdUrl, options),
   ]);
-  if (baseRes.status !== 'fulfilled') throw baseRes.reason;
+  if (baseRes.status !== 'fulfilled' && summaryRes.status !== 'fulfilled' && histRes.status !== 'fulfilled') {
+    throw baseRes.reason;
+  }
 
+  const presetName = PRESET_FUNDS.find(item => item.code === code)?.name;
   const parsed = parseTiantianFundDetail(
-    baseRes.value,
+    baseRes.status === 'fulfilled' ? baseRes.value : null,
     histRes.status === 'fulfilled' ? histRes.value : null,
     holdRes.status === 'fulfilled' ? holdRes.value : null,
     code,
+    Date.now(),
+    summaryRes.status === 'fulfilled' ? summaryRes.value : null,
+    presetName,
   );
   setCached(cacheKey, parsed);
   return parsed;

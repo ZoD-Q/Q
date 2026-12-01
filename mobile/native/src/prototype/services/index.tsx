@@ -28,8 +28,8 @@ export function ServicePage({
     case "wallet":
       return <WalletPage onTransfer={onBankTransfer} />;
     case "finance":
-      return <WealthWorkbenchPage active={active} initialSection="stock" onAnalyze={onAnalyze} />;
+      return <WealthWorkbenchPage key="finance" active={active} initialSection="stock" onAnalyze={onAnalyze} />;
     case "insurance":
-      return <WealthWorkbenchPage active={active} initialSection="insurance" insuranceEntry={insuranceEntry} onAnalyze={onAnalyze} />;
+      return <WealthWorkbenchPage key="insurance" active={active} initialSection="insurance" insuranceEntry={insuranceEntry} onAnalyze={onAnalyze} />;
   }
 }

@@ -184,6 +184,24 @@ test('Tiantian Fund parser cleanses NAV history, holdings, and marks missing fie
   assert.match(draft, /近3月 不清楚/);
 });
 
+test('Tiantian Fund parser falls back to CORS-enabled summary endpoint when detail endpoint is unavailable', () => {
+  const fund = parseTiantianFundDetail(
+    null,
+    { Datas: [{ FSRQ: '2026-11-30', DWJZ: '2.9680', LJJZ: '2.9680', JZZZL: '0.61' }] },
+    { Datas: { fundStocks: [{ GPDM: '600519', GPJC: '贵州茅台', JZBL: '9.96', NEWTEXCH: '1' }] } },
+    '110022',
+    NOW_MS,
+    { Datas: [{ FCODE: '110022', SHORTNAME: '易方达消费行业股票A', PDATE: '2026-11-30', NAV: '2.9680', ACCNAV: '2.9680', NAVCHGRT: '0.61' }] },
+  );
+  assert.equal(fund.name, '易方达消费行业股票A');
+  assert.equal(fund.unitNav, 2.968);
+  assert.equal(fund.dailyChangePct, 0.61);
+  assert.equal(fund.history.length, 1);
+  assert.equal(fund.holdings.length, 1);
+  assert.equal(fund.manager, null);
+  assert.ok(fund.report.unclearFields.includes('基金经理'));
+});
+
 test('CLS telegraph and SZSE/SSE exchange notices cleanse ads, bad links, and deduplicate across feeds', () => {
   const ctime = Math.floor(Date.UTC(2026, 10, 30, 12, 30, 0) / 1000);
   const clsHtml = `<html><script id="__NEXT_DATA__">${JSON.stringify({

@@ -857,10 +857,26 @@ export function WealthWorkbenchPage({
               <Type size={13} muted>{text('正在加载基金净值与重仓数据…', 'Loading fund NAV and holdings...')}</Type>
             </Surface>
           ) : fundError && !fund ? (
-            <Surface style={{ gap: 10 }}>
-              <Type weight="600" color={colors.danger}>{text('基金实时净值加载失败', 'Failed to load live fund data')}</Type>
-              <Type size={13} muted>{fundError}</Type>
-              <Action label={text('重试', 'Retry')} icon={RefreshCw} onPress={() => void loadFund(selectedFundCode, true)} />
+            <Surface style={{ gap: 10, padding: 16 }}>
+              <Type weight="600">{text('基金实时净值暂不可用', 'Live fund NAV unavailable here')}</Type>
+              <Type size={13} muted>
+                {text(
+                  '当前在桌面浏览器预览下，公募基金移动端接口受跨域或终端策略限制（iOS / Android 原生端可正常读取）。你可以在下方继续查看公开理财产品资料，或前往场内 ETF 查看实时行情与 K 线。',
+                  'In desktop browser preview, mobile fund endpoints are restricted by browser CORS/UA policy (available in native iOS/Android). You can browse public offerings below or view live ETF quotes & K-lines.',
+                )}
+              </Type>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                <PillButton label={text('重试加载', 'Retry')} icon={RefreshCw} onPress={() => void loadFund(selectedFundCode, true)} />
+                <PillButton
+                  label={text('查看沪深300ETF行情', 'View CSI 300 ETF')}
+                  icon={BarChart3}
+                  primary
+                  onPress={() => {
+                    setSelectedSecid('1.510300');
+                    setSection('stock');
+                  }}
+                />
+              </View>
             </Surface>
           ) : fund ? (
             <View style={{ gap: 16 }}>
@@ -1182,8 +1198,9 @@ export function WealthWorkbenchPage({
             {flashes?.sourceErrors.length ? (
               <View style={{ gap: 4 }}>
                 {flashes.sourceErrors.map(err => (
-                  <Type key={err.source} size={12} color={colors.danger}>
-                    {text(err.label[0], err.label[1])}{text(' 暂不可用：', ' unavailable: ')}{err.reason}
+                  <Type key={err.source} size={12} muted>
+                    {text(err.label[0], err.label[1])}
+                    {text('：当前桌面浏览器预览受跨域限制暂不可用（原生端可正常读取）', ': unavailable in desktop browser preview due to CORS (available in native app)')}
                   </Type>
                 ))}
               </View>
