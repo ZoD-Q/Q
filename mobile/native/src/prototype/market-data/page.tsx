@@ -19,10 +19,13 @@ const topicNames = {
   crypto: ['加密资产', 'Crypto'], technology: ['科技', 'Technology'], markets: ['市场', 'Markets'],
 } as const;
 const cryptoMeta = {
-  BTC: ['比特币', 'Bitcoin'],
-  ETH: ['以太坊', 'Ethereum'],
-  SOL: ['索拉纳', 'Solana'],
+  BTC: { zh: '比特币', en: 'Bitcoin', feed: 'BTC / USD', network: 'Ethereum · Chainlink' },
+  ETH: { zh: '以太坊', en: 'Ethereum', feed: 'ETH / USD', network: 'Ethereum · Chainlink' },
+  SOL: { zh: '索拉纳', en: 'Solana', feed: 'SOL / USD', network: 'Ethereum · Chainlink' },
 } as const;
+
+const SCENARIO_AMOUNTS = [1000, 10000, 50000, 100000] as const;
+const SCENARIO_MOVES = [-20, -10, -5, 5, 10, 25] as const;
 
 function Button({ label, onPress, selected, disabled = false, primary = false, icon: Icon }: {
   label: string; onPress: () => void; selected?: boolean; disabled?: boolean; primary?: boolean; icon?: LucideIcon;
@@ -132,6 +135,114 @@ function TrajectoryBars({ samples, formatPrice }: { samples: { priceUsd: number;
   );
 }
 
+/** Local interactive risk/return & drawdown recovery simulator (no network request). */
+function RiskScenarioSimulator() {
+  const { colors, text, locale } = useDesign();
+  const [amount, setAmount] = useState<number>(10000);
+  const [movePct, setMovePct] = useState<number>(-10);
+
+  const pnl = (amount * movePct) / 100;
+  const endValue = amount + pnl;
+  const recoveryPct = movePct < 0 && endValue > 0 ? ((amount / endValue) - 1) * 100 : 0;
+  const fmtUsd = (val: number) => new Intl.NumberFormat(locale === 'zh' ? 'zh-CN' : 'en-US', {
+    style: 'currency',
+    currency: 'USD',
+    maximumFractionDigits: 0,
+  }).format(val);
+
+  return (
+    <View style={{ padding: 20, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, gap: 16 }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+        <View style={{ gap: 2 }}>
+          <Type size={16} weight="600">{text('波动情景与回本测算器', 'Volatility & Drawdown Simulator')}</Type>
+          <Type size={12} muted>{text('本地交互工具：快速测算不同仓位与涨跌幅下的损益与回本难度，不触发网络请求。', 'Local interactive tool to estimate PnL and drawdown recovery without network requests.')}</Type>
+        </View>
+        <Badge label={text('本地试算', 'Local tool')} accent />
+      </View>
+
+      <View style={{ gap: 8 }}>
+        <Type size={12} weight="500" muted>{text('假设研究仓位（USD）', 'Hypothetical position (USD)')}</Type>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {SCENARIO_AMOUNTS.map(val => (
+            <Pressable
+              key={val}
+              accessibilityRole="button"
+              accessibilityLabel={fmtUsd(val)}
+              accessibilityState={{ selected: amount === val }}
+              onPress={() => setAmount(val)}
+              style={({ pressed }) => ({
+                minHeight: 40,
+                paddingHorizontal: 14,
+                paddingVertical: 8,
+                borderRadius: 10,
+                backgroundColor: amount === val ? colors.accentBg : colors.soft,
+                borderWidth: amount === val ? 1 : 0,
+                borderColor: amount === val ? colors.accent : 'transparent',
+                justifyContent: 'center',
+                opacity: pressed ? 0.7 : 1,
+              })}
+            >
+              <Type size={13} mono weight={amount === val ? '600' : '500'} color={amount === val ? colors.accent : colors.ink}>{fmtUsd(val)}</Type>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+
+      <View style={{ gap: 8 }}>
+        <Type size={12} weight="500" muted>{text('假设区间涨跌幅', 'Hypothetical price move')}</Type>
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+          {SCENARIO_MOVES.map(pct => {
+            const active = movePct === pct;
+            return (
+              <Pressable
+                key={pct}
+                accessibilityRole="button"
+                accessibilityLabel={`${pct > 0 ? '+' : ''}${pct}%`}
+                accessibilityState={{ selected: active }}
+                onPress={() => setMovePct(pct)}
+                style={({ pressed }) => ({
+                  minHeight: 40,
+                  paddingHorizontal: 14,
+                  paddingVertical: 8,
+                  borderRadius: 10,
+                  backgroundColor: active ? colors.accentBg : colors.soft,
+                  borderWidth: active ? 1 : 0,
+                  borderColor: active ? colors.accent : 'transparent',
+                  justifyContent: 'center',
+                  opacity: pressed ? 0.7 : 1,
+                })}
+              >
+                <Type size={13} mono weight={active ? '600' : '500'} color={active ? colors.accent : pct < 0 ? colors.danger : colors.green}>
+                  {pct > 0 ? `+${pct}%` : `${pct}%`}
+                </Type>
+              </Pressable>
+            );
+          })}
+        </View>
+      </View>
+
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+        <View style={{ flex: 1, minWidth: 140, padding: 14, borderRadius: 12, backgroundColor: colors.soft, gap: 4 }}>
+          <Type size={11} muted>{text('变动后市值', 'Projected value')}</Type>
+          <Type size={20} mono weight="600">{fmtUsd(endValue)}</Type>
+        </View>
+        <View style={{ flex: 1, minWidth: 140, padding: 14, borderRadius: 12, backgroundColor: colors.soft, gap: 4 }}>
+          <Type size={11} muted>{text('模拟盈亏', 'Simulated PnL')}</Type>
+          <Type size={20} mono weight="600" color={pnl >= 0 ? colors.green : colors.danger}>
+            {pnl >= 0 ? `+${fmtUsd(pnl)}` : fmtUsd(pnl)}
+          </Type>
+        </View>
+        <View style={{ flex: 1, minWidth: 140, padding: 14, borderRadius: 12, backgroundColor: colors.soft, gap: 4 }}>
+          <Type size={11} muted>{text('回本所需涨幅', 'Gain needed to recover')}</Type>
+          <Type size={20} mono weight="600" color={recoveryPct > 0 ? colors.accent : colors.muted}>
+            {recoveryPct > 0 ? `+${recoveryPct.toFixed(1)}%` : text('无需回本', 'At or above par')}
+          </Type>
+        </View>
+      </View>
+    </View>
+  );
+}
+
 function ResultRecords({ report, preview }: { report: MarketReport; preview: (link: Outbound) => void }) {
   const { text, colors, locale } = useDesign();
   const unavailable = text('未提供', 'Not provided');
@@ -144,7 +255,7 @@ function ResultRecords({ report, preview }: { report: MarketReport; preview: (li
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <Type size={19} weight="600">{record.name} · {record.symbol}</Type>
-            {pair ? <Badge label={text(pair[0], pair[1])} accent /> : null}
+            {pair ? <Badge label={text(pair.zh, pair.en)} accent /> : null}
             <Badge label="Chainlink Feed" />
           </View>
           {record.windowChangePct !== null && record.windowSpanHours !== null ? (
@@ -243,6 +354,7 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
   const { text, colors, locale } = useDesign();
   const [query, setQuery] = useState<MarketQuery>(initialQuery ?? { kind: 'crypto', asset: 'BTC' });
   const [companies, setCompanies] = useState(Boolean(initialCompanyQuery || initialCompanyIssuerId || initialCompanyView || initialCompanyAccession));
+  const [quickCompanyQuery, setQuickCompanyQuery] = useState<string | undefined>(initialCompanyQuery);
   const [outbound, setOutbound] = useState<Outbound | null>(null);
   const [sourceDetails, setSourceDetails] = useState(false);
   const [linkError, setLinkError] = useState(false);
@@ -267,6 +379,12 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
   const currentProvider = query.kind === 'crypto' ? 'Chainlink · Ethereum' : query.kind === 'filings' ? 'SEC EDGAR' : query.topic === 'central_banks' ? text('美联储 / 欧洲央行', 'Federal Reserve / ECB') : query.topic === 'fed' ? text('美联储', 'Federal Reserve') : 'GDELT';
   const providerUrl = query.kind === 'crypto' ? 'https://docs.chain.link/data-feeds/using-data-feeds' : query.kind === 'filings' ? 'https://www.sec.gov/search-filings/edgar-application-programming-interfaces' : query.topic === 'central_banks' ? 'https://www.ecb.europa.eu/home/html/rss.en.html' : query.topic === 'fed' ? 'https://www.federalreserve.gov/feeds/feeds.htm' : 'https://www.gdeltproject.org/';
   const choose = (next: MarketQuery) => { setCompanies(false); if (marketQueryKey(next) === marketQueryKey(query)) return; market.cancel(); setHandoffError(false); setQuery(next); };
+  const openCompanies = (presetQuery?: string) => {
+    market.cancel();
+    closeHandoff();
+    if (presetQuery !== undefined) setQuickCompanyQuery(presetQuery);
+    setCompanies(true);
+  };
   const preview = (link: Outbound) => { setLinkError(false); setSourceDetails(false); setOutbound(link); };
   const openLink = async () => {
     if (!outbound || !publicHost(outbound.url)) { setLinkError(true); return; }
@@ -294,16 +412,37 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
     description={text('按需查看公开行情、公司公告和新闻标题，核对来源后整理分析草稿。', 'Look up public quotes, company filings and news headlines, then prepare a research draft with its sources.')}
     action={<Button label={text('数据来源', 'Data sources')} onPress={() => setSourceDetails(true)} />}
   >
-    {/* Segmented Research Domain Switcher */}
-    <View style={{ padding: 6, borderRadius: 16, backgroundColor: colors.soft, borderWidth: 1, borderColor: colors.line }}>
-      <Group>
+    {/* Top 3 Research Domain Overview Cards */}
+    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 12 }}>
+      <View style={{ flex: 1, minWidth: 200, padding: 14, borderRadius: 16, backgroundColor: !companies && query.kind === 'crypto' ? colors.accentBg : colors.soft, borderWidth: 1, borderColor: !companies && query.kind === 'crypto' ? colors.accent : colors.line, gap: 8 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <Badge label="Chainlink" accent={!companies && query.kind === 'crypto'} />
+          <Type size={11} mono muted>BTC · ETH · SOL</Type>
+        </View>
         <Button label={text('加密货币行情', 'Crypto quotes')} selected={!companies && query.kind === 'crypto'} onPress={() => choose({ kind: 'crypto', asset: 'BTC' })} />
-        <Button label={text('全球公司研究', 'Global companies')} selected={companies} onPress={() => { market.cancel(); closeHandoff(); setCompanies(true); }} />
+        <Type size={12} muted>{text('链上美元参考价 + 13 点轮次采样走势', 'On-chain USD reference + 13-point sampled trajectory')}</Type>
+      </View>
+
+      <View style={{ flex: 1, minWidth: 200, padding: 14, borderRadius: 16, backgroundColor: companies ? colors.accentBg : colors.soft, borderWidth: 1, borderColor: companies ? colors.accent : colors.line, gap: 8 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <Badge label="SEC · Wikidata" accent={companies} />
+          <Type size={11} mono muted>10-K · XBRL</Type>
+        </View>
+        <Button label={text('全球公司研究', 'Global companies')} selected={companies} onPress={() => openCompanies()} />
+        <Type size={12} muted>{text('上市公司检索、年度财务口径与原文片段', 'Global issuer search, annual XBRL & filing excerpts')}</Type>
+      </View>
+
+      <View style={{ flex: 1, minWidth: 200, padding: 14, borderRadius: 16, backgroundColor: !companies && query.kind === 'news' ? colors.accentBg : colors.soft, borderWidth: 1, borderColor: !companies && query.kind === 'news' ? colors.accent : colors.line, gap: 8 }}>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+          <Badge label="Fed · ECB · GDELT" accent={!companies && query.kind === 'news'} />
+          <Type size={11} mono muted>{text('共享缓存', 'Shared cache')}</Type>
+        </View>
         <Button label={text('新闻热点', 'News themes')} selected={!companies && query.kind === 'news'} onPress={() => choose({ kind: 'news', topic: 'central_banks' })} />
-      </Group>
+        <Type size={12} muted>{text('央行货币政策公告、市场主题聚类与来源健康', 'Central bank releases, theme clusters & source health')}</Type>
+      </View>
     </View>
 
-    {companies ? <CompanyResearchPanel active={active} onAnalyze={onAnalyze} conversations={conversations} historyBusy={historyBusy} historyError={historyError} hasMoreHistory={hasMoreHistory} onLoadHistory={onLoadHistory} signedIn={signedIn} initialCompanyQuery={initialCompanyQuery} initialCompanyIssuerId={initialCompanyIssuerId} initialCompanyView={initialCompanyView} initialCompanyAccession={initialCompanyAccession} /> : <>
+    {companies ? <CompanyResearchPanel key={quickCompanyQuery ?? 'default'} active={active} onAnalyze={onAnalyze} conversations={conversations} historyBusy={historyBusy} historyError={historyError} hasMoreHistory={hasMoreHistory} onLoadHistory={onLoadHistory} signedIn={signedIn} initialCompanyQuery={quickCompanyQuery} initialCompanyIssuerId={initialCompanyIssuerId} initialCompanyView={initialCompanyView} initialCompanyAccession={initialCompanyAccession} /> : <>
       {/* Query Control Terminal Card */}
       <View style={{ gap: 16, padding: 20, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
@@ -314,11 +453,29 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
           </View>
         </View>
 
-        <Group>
-          {query.kind === 'crypto' ? (['BTC', 'ETH', 'SOL'] as const).map(asset => <Button key={asset} label={asset} selected={query.asset === asset} onPress={() => choose({ kind: 'crypto', asset })} />) : null}
-          {query.kind === 'filings' ? ([['AAPL', '苹果', 'Apple'], ['MSFT', '微软', 'Microsoft'], ['NVDA', '英伟达', 'NVIDIA']] as const).map(([company, zh, en]) => <Button key={company} label={`${company} · ${text(zh, en)}`} selected={query.company === company} onPress={() => choose({ kind: 'filings', company })} />) : null}
-          {query.kind === 'news' ? ([['central_banks', '央行动态', 'Central banks'], ['fed', '美联储', 'Federal Reserve'], ['markets', '金融市场', 'Markets'], ['crypto', '加密资产', 'Crypto'], ['technology', '科技', 'Technology']] as const).map(([topic, zh, en]) => <Button key={topic} label={text(zh, en)} selected={query.topic === topic} onPress={() => choose({ kind: 'news', topic })} />) : null}
-        </Group>
+        {query.kind === 'crypto' ? (
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+            {(['BTC', 'ETH', 'SOL'] as const).map(asset => {
+              const info = cryptoMeta[asset];
+              const isSelected = query.asset === asset;
+              return (
+                <View key={asset} style={{ flex: 1, minWidth: 160, padding: 14, borderRadius: 14, backgroundColor: isSelected ? colors.accentBg : colors.soft, borderWidth: 1, borderColor: isSelected ? colors.accent : colors.line, gap: 8 }}>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Type size={12} weight="600" color={isSelected ? colors.accent : colors.muted}>{text(info.zh, info.en)}</Type>
+                    <Type size={11} mono muted>{info.feed}</Type>
+                  </View>
+                  <Button label={asset} selected={isSelected} onPress={() => choose({ kind: 'crypto', asset })} />
+                  <Type size={11} muted>{info.network}</Type>
+                </View>
+              );
+            })}
+          </View>
+        ) : (
+          <Group>
+            {query.kind === 'filings' ? ([['AAPL', '苹果', 'Apple'], ['MSFT', '微软', 'Microsoft'], ['NVDA', '英伟达', 'NVIDIA']] as const).map(([company, zh, en]) => <Button key={company} label={`${company} · ${text(zh, en)}`} selected={query.company === company} onPress={() => choose({ kind: 'filings', company })} />) : null}
+            {query.kind === 'news' ? ([['central_banks', '央行动态', 'Central banks'], ['fed', '美联储', 'Federal Reserve'], ['markets', '金融市场', 'Markets'], ['crypto', '加密资产', 'Crypto'], ['technology', '科技', 'Technology']] as const).map(([topic, zh, en]) => <Button key={topic} label={text(zh, en)} selected={query.topic === topic} onPress={() => choose({ kind: 'news', topic })} />) : null}
+          </Group>
+        )}
 
         <View style={{ padding: 12, borderRadius: 12, backgroundColor: colors.soft, gap: 4 }}>
           <Type size={12} muted>{text('来源：', 'Source: ')}{currentProvider}{text(' · 仅公开资料 · 点击后查询', ' · Public data only · Query on tap')}</Type>
@@ -349,6 +506,78 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
           {market.phase === 'cooldown' && !market.coolingDown ? <Type size={13} muted>{text('现在可以手动重试。', 'You may retry manually now.')}</Type> : null}
         </View>
       </View>
+
+      {/* Rich Interactive Initial Workspace (visible before first query completes) */}
+      {!market.report ? (
+        <View style={{ gap: 18 }}>
+          {/* Quick Research Templates */}
+          <View style={{ gap: 12, padding: 20, borderRadius: 18, backgroundColor: colors.soft, borderWidth: 1, borderColor: colors.line }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <Type size={16} weight="600">{text('快捷研究场景', 'Quick research workflows')}</Type>
+              <Badge label={text('一键定位', 'One-tap preset')} accent />
+            </View>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={text('查看 NVIDIA 全球公司财报', 'Research NVIDIA financials')}
+                onPress={() => openCompanies('NVIDIA')}
+                style={({ pressed }) => ({ flex: 1, minWidth: 200, padding: 14, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, gap: 6, opacity: pressed ? 0.72 : 1 })}
+              >
+                <Badge label={text('公司研究', 'Company')} accent />
+                <Type size={14} weight="600">{text('NVIDIA · 英伟达财报速查', 'NVIDIA · Financials & filings')}</Type>
+                <Type size={12} muted>{text('直达全球公司研究并预填检索词', 'Jump to global company search prefilled')}</Type>
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={text('查看 Apple 全球公司财报', 'Research Apple financials')}
+                onPress={() => openCompanies('Apple')}
+                style={({ pressed }) => ({ flex: 1, minWidth: 200, padding: 14, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, gap: 6, opacity: pressed ? 0.72 : 1 })}
+              >
+                <Badge label={text('公司研究', 'Company')} accent />
+                <Type size={14} weight="600">{text('Apple · 苹果 SEC 年报', 'Apple · SEC annual filings')}</Type>
+                <Type size={12} muted>{text('核对标准 XBRL 年度指标与原文片段', 'Inspect standard XBRL facts & excerpts')}</Type>
+              </Pressable>
+
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={text('切换到美联储与欧洲央行动态', 'Switch to central banks news')}
+                onPress={() => choose({ kind: 'news', topic: 'central_banks' })}
+                style={({ pressed }) => ({ flex: 1, minWidth: 200, padding: 14, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, gap: 6, opacity: pressed ? 0.72 : 1 })}
+              >
+                <Badge label={text('宏观政策', 'Macro')} />
+                <Type size={14} weight="600">{text('美联储 / 欧洲央行最新动态', 'Fed & ECB policy releases')}</Type>
+                <Type size={12} muted>{text('切换至官方央行新闻缓存，核对发布时间', 'Switch to official central bank cache')}</Type>
+              </Pressable>
+            </View>
+          </View>
+
+          {/* Local Interactive Volatility & Drawdown Recovery Simulator */}
+          <RiskScenarioSimulator />
+
+          {/* 3-Step Research Flow & Public Source Directory Preview */}
+          <View style={{ gap: 12, padding: 20, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line }}>
+            <Type size={15} weight="600">{text('公开数据研究流程', 'Public Research Workflow')}</Type>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+              <View style={{ flex: 1, minWidth: 180, padding: 14, borderRadius: 12, backgroundColor: colors.soft, gap: 4 }}>
+                <Badge label="STEP 01" accent />
+                <Type size={14} weight="600">{text('按需点选公开源', 'Select public source')}</Type>
+                <Type size={12} muted>{text('匿名只读，不读取个人账户或持仓信息。', 'Anonymous read-only; no account data accessed.')}</Type>
+              </View>
+              <View style={{ flex: 1, minWidth: 180, padding: 14, borderRadius: 12, backgroundColor: colors.soft, gap: 4 }}>
+                <Badge label="STEP 02" accent />
+                <Type size={14} weight="600">{text('核对源时点与轨迹', 'Verify timestamps & trend')}</Type>
+                <Type size={12} muted>{text('源方更新时间与本机抓取时间独立呈现。', 'Provider time and local fetch time stay separate.')}</Type>
+              </View>
+              <View style={{ flex: 1, minWidth: 180, padding: 14, borderRadius: 12, backgroundColor: colors.soft, gap: 4 }}>
+                <Badge label="STEP 03" accent />
+                <Type size={14} weight="600">{text('带入小Q整理分析', 'Handoff draft to Q')}</Type>
+                <Type size={12} muted>{text('一键填入研究草稿，确认后再交由 AI 分析。', 'Prefill a reviewable research draft before sending.')}</Type>
+              </View>
+            </View>
+          </View>
+        </View>
+      ) : null}
 
       {market.report ? <View style={{ gap: 20 }}>
         {/* Result Summary & Metadata Dashboard */}
