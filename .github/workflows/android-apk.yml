@@ -1,4 +1,4 @@
-﻿name: Android APK
+name: Android APK
 
 # Builds a signed release APK on GitHub runners (the 2 GiB server cannot build it),
 # then publishes it as a GitHub Release asset and a workflow artifact.
@@ -71,6 +71,32 @@ jobs:
           print('foojay line removed:', 'foojay' not in text)
           PY
 
+      - name: Write Gradle plugin-resolution init script
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/q-init.gradle" <<'EOF'
+          settingsEvaluated { settings ->
+            settings.pluginManagement {
+              repositories {
+                gradlePluginPortal()
+                mavenCentral()
+                google()
+              }
+              resolutionStrategy {
+                eachPlugin {
+                  if (requested.id.id == 'org.jetbrains.kotlin.jvm') {
+                    useModule("org.jetbrains.kotlin:kotlin-gradle-plugin:${requested.version}")
+                  }
+                  if (requested.id.id == 'org.jetbrains.kotlin.android') {
+                    useModule("org.jetbrains.kotlin:kotlin-gradle-plugin:${requested.version}")
+                  }
+                }
+              }
+            }
+          }
+          EOF
+          echo "init script ready"
+
       - name: Configure release signing
         working-directory: mobile/native/android
         env:
@@ -107,7 +133,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          ./gradlew assembleRelease --no-daemon --stacktrace --init-script "$RUNNER_TEMP/q-init.gradle"
           APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
           cp "$APK" "$GITHUB_WORKSPACE/xiaoq.apk"
 
