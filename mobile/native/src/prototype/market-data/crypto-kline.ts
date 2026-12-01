@@ -355,6 +355,51 @@ const TOPIC_TAG_ZH: Record<LiveNewsTopic, string> = {
   technology: '科技与产业',
 };
 
+const ANN_TYPE_BY_TOPIC: Record<LiveNewsTopic, string> = {
+  central_banks: 'SHA',
+  fed: 'HKA',
+  markets: 'A',
+  crypto: 'SZA',
+  technology: 'KCB',
+};
+
+async function fetchFallbackAnnouncements(
+  topic: LiveNewsTopic,
+  transport: typeof fetch,
+  signal?: AbortSignal,
+): Promise<LiveNewsItem[]> {
+  const annType = ANN_TYPE_BY_TOPIC[topic] ?? 'A';
+  const url = `https://np-anotice-stock.eastmoney.com/api/security/ann?sr=-1&page_size=20&page_index=1&ann_type=${annType}&client_source=web&f_node=0&s_node=0`;
+  const raw = await fetchJsonWithTimeout(url, transport, signal) as { data?: { list?: Record<string, unknown>[] } };
+  const list = Array.isArray(raw?.data?.list) ? raw.data.list : [];
+  const seen = new Set<string>();
+  const items: LiveNewsItem[] = [];
+  const nowMs = Date.now();
+
+  for (const row of list) {
+    const id = cleanText(row.art_code, 48);
+    const title = cleanText(row.title_ch ?? row.title, 160);
+    const ts = normalizeMinuteTimestamp(row.display_time ?? row.eiTime ?? row.notice_date, nowMs);
+    if (!id || !title || !ts) continue;
+    const fp = `${ts.formatted}:${title.slice(0, 40)}`;
+    if (seen.has(fp)) continue;
+    seen.add(fp);
+    const codes = Array.isArray(row.codes) ? row.codes : [];
+    const first = codes[0] && typeof codes[0] === 'object' ? codes[0] as Record<string, unknown> : null;
+    const stockTag = cleanText(first?.short_name, 24);
+    const columns = Array.isArray(row.columns) ? row.columns : [];
+    const colName = columns[0] && typeof columns[0] === 'object' ? cleanText((columns[0] as Record<string, unknown>).column_name, 24) : null;
+    items.push({
+      id,
+      title,
+      summary: colName ? `${TOPIC_TAG_ZH[topic]} · ${colName}` : null,
+      publishedAtMinute: ts.formatted,
+      tag: stockTag ?? TOPIC_TAG_ZH[topic],
+    });
+  }
+  return items;
+}
+
 export async function fetchLiveNewsByTopic(
   topic: LiveNewsTopic,
   transport: typeof fetch,
@@ -362,29 +407,34 @@ export async function fetchLiveNewsByTopic(
 ): Promise<LiveNewsItem[]> {
   const column = FAST_COLUMN_BY_TOPIC[topic] ?? '102';
   const url = `https://np-weblist.eastmoney.com/comm/web/getFastNewsList?client=web&biz=web_724&fastColumn=${column}&sortEnd=&pageSize=20&req_trace=1`;
-  const raw = await fetchJsonWithTimeout(url, transport, signal) as { data?: { fastNewsList?: Record<string, unknown>[] } };
-  const list = Array.isArray(raw?.data?.fastNewsList) ? raw.data.fastNewsList : [];
-  const seen = new Set<string>();
-  const items: LiveNewsItem[] = [];
-  const nowMs = Date.now();
+  try {
+    const raw = await fetchJsonWithTimeout(url, transport, signal) as { data?: { fastNewsList?: Record<string, unknown>[] } };
+    const list = Array.isArray(raw?.data?.fastNewsList) ? raw.data.fastNewsList : [];
+    const seen = new Set<string>();
+    const items: LiveNewsItem[] = [];
+    const nowMs = Date.now();
 
-  for (const row of list) {
-    const id = cleanText(row.code, 48);
-    const title = cleanText(row.title, 140) ?? cleanText(row.summary, 140);
-    const summaryRaw = cleanText(row.summary, 280);
-    const summary = summaryRaw && summaryRaw !== title ? summaryRaw : null;
-    const ts = normalizeMinuteTimestamp(row.showTime, nowMs);
-    if (!id || !title || !ts) continue;
-    const fp = `${ts.formatted}:${title.slice(0, 40)}`;
-    if (seen.has(fp)) continue;
-    seen.add(fp);
-    items.push({
-      id,
-      title,
-      summary,
-      publishedAtMinute: ts.formatted,
-      tag: TOPIC_TAG_ZH[topic],
-    });
+    for (const row of list) {
+      const id = cleanText(row.code, 48);
+      const title = cleanText(row.title, 140) ?? cleanText(row.summary, 140);
+      const summaryRaw = cleanText(row.summary, 280);
+      const summary = summaryRaw && summaryRaw !== title ? summaryRaw : null;
+      const ts = normalizeMinuteTimestamp(row.showTime, nowMs);
+      if (!id || !title || !ts) continue;
+      const fp = `${ts.formatted}:${title.slice(0, 40)}`;
+      if (seen.has(fp)) continue;
+      seen.add(fp);
+      items.push({
+        id,
+        title,
+        summary,
+        publishedAtMinute: ts.formatted,
+        tag: TOPIC_TAG_ZH[topic],
+      });
+    }
+    if (items.length > 0) return items;
+  } catch {
+    if (signal?.aborted) throw new Error('ABORTED');
   }
-  return items;
+  return fetchFallbackAnnouncements(topic, transport, signal);
 }
