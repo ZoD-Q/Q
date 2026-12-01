@@ -1,4 +1,4 @@
-name: Android APK
+﻿name: Android APK
 
 # Builds a signed release APK on GitHub runners (the 2 GiB server cannot build it),
 # then publishes it as a GitHub Release asset and a workflow artifact.
@@ -52,7 +52,7 @@ jobs:
         run: npm ci
 
       - name: Generate native project
-        working-directory: mobile
+        working-directory: mobile/native
         env:
           EXPO_PUBLIC_API_URL: ${{ inputs.api_url }}
         run: npx expo prebuild --platform android --no-install
@@ -72,7 +72,7 @@ jobs:
           PY
 
       - name: Configure release signing
-        working-directory: mobile/android
+        working-directory: mobile/native/android
         env:
           KEYSTORE_BASE64: ${{ secrets.Q_ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.Q_ANDROID_KEYSTORE_PASSWORD }}
@@ -99,7 +99,7 @@ jobs:
           PY
 
       - name: Build release APK
-        working-directory: mobile/android
+        working-directory: mobile/native/android
         env:
           KEYSTORE_PASSWORD: ${{ secrets.Q_ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.Q_ANDROID_KEY_ALIAS }}
@@ -129,10 +129,10 @@ jobs:
           TAG="apk-${VERSION}-${GITHUB_RUN_NUMBER}"
           gh release create "$TAG" "$GITHUB_WORKSPACE/xiaoq.apk" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "小Q Android ${VERSION} (${GITHUB_RUN_NUMBER})" \
+            --title "灏廞 Android ${VERSION} (${GITHUB_RUN_NUMBER})" \
             --notes "API: ${{ inputs.api_url }}
           Build: ${GITHUB_SHA}
-          安装说明：下载 APK，允许“安装未知应用”，安装后打开即可。"
+          瀹夎璇存槑锛氫笅杞?APK锛屽厑璁糕€滃畨瑁呮湭鐭ュ簲鐢ㄢ€濓紝瀹夎鍚庢墦寮€鍗冲彲銆?
           echo "release tag: $TAG"
 
       - uses: actions/upload-artifact@v4
@@ -140,3 +140,4 @@ jobs:
           name: xiaoq-apk
           path: xiaoq.apk
           retention-days: 30
+
