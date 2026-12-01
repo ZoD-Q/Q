@@ -165,7 +165,7 @@ test('market initial news query selects the requested topic and supports explici
     '../company-research/page': { CompanyResearchPanel: 'CompanyResearchPanel' },
     '../wealth/cleanse': { buildStockAnalysisDraft: () => '', formatAmountOrUnclear: () => '—', formatNumOrUnclear: () => '—', formatPctOrUnclear: () => '—', unclearLabel: () => '不清楚' },
     '../wealth/kline-chart': { StockKlineChart: 'StockKlineChart' },
-    './crypto-kline': { CRYPTO_ASSETS: [], GLOBAL_COMPANIES: [], matchGlobalCompanies: () => [], fetchCryptoBundle: async () => { throw new Error('offline'); }, fetchGlobalCompanyBundle: async () => { throw new Error('offline'); } },
+    './crypto-kline': { CRYPTO_ASSETS: [], GLOBAL_COMPANIES: [], matchGlobalCompanies: () => [], fetchCryptoBundle: async () => { throw new Error('offline'); }, fetchGlobalCompanyBundle: async () => { throw new Error('offline'); }, fetchLiveNewsByTopic: async () => [] },
     './core': market, './use-market-data': { useMarketData(value) { selected.push(value); return { report: null, phase: 'idle', run: () => requests.push(value), cancel: noop }; } },
   }, { props: { active: true, initialQuery: query, onAnalyze: async () => true } });
   const tree = h.render();

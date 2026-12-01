@@ -1,5 +1,7 @@
 import {
+  cleanText,
   formatEpochMinuteCst,
+  normalizeMinuteTimestamp,
   parseEastmoneyKlines,
   parseEastmoneyQuote,
   parseFiniteNumber,
@@ -325,4 +327,64 @@ export async function fetchGlobalCompanyBundle(
   const quote = parseEastmoneyQuote(quoteRaw, company.secid);
   const series = parseEastmoneyKlines(klineRaw, company.secid, 'day');
   return { company, quote, series };
+}
+
+export type LiveNewsTopic = 'central_banks' | 'fed' | 'markets' | 'crypto' | 'technology';
+
+export type LiveNewsItem = {
+  id: string;
+  title: string;
+  summary: string | null;
+  publishedAtMinute: string;
+  tag: string;
+};
+
+const FAST_COLUMN_BY_TOPIC: Record<LiveNewsTopic, string> = {
+  central_banks: '101',
+  fed: '103',
+  markets: '102',
+  crypto: '103',
+  technology: '105',
+};
+
+const TOPIC_TAG_ZH: Record<LiveNewsTopic, string> = {
+  central_banks: '央行与宏观',
+  fed: '全球与美联储',
+  markets: '金融市场',
+  crypto: '全球资产与加密',
+  technology: '科技与产业',
+};
+
+export async function fetchLiveNewsByTopic(
+  topic: LiveNewsTopic,
+  transport: typeof fetch,
+  signal?: AbortSignal,
+): Promise<LiveNewsItem[]> {
+  const column = FAST_COLUMN_BY_TOPIC[topic] ?? '102';
+  const url = `https://np-weblist.eastmoney.com/comm/web/getFastNewsList?client=web&biz=web_724&fastColumn=${column}&sortEnd=&pageSize=20&req_trace=1`;
+  const raw = await fetchJsonWithTimeout(url, transport, signal) as { data?: { fastNewsList?: Record<string, unknown>[] } };
+  const list = Array.isArray(raw?.data?.fastNewsList) ? raw.data.fastNewsList : [];
+  const seen = new Set<string>();
+  const items: LiveNewsItem[] = [];
+  const nowMs = Date.now();
+
+  for (const row of list) {
+    const id = cleanText(row.code, 48);
+    const title = cleanText(row.title, 140) ?? cleanText(row.summary, 140);
+    const summaryRaw = cleanText(row.summary, 280);
+    const summary = summaryRaw && summaryRaw !== title ? summaryRaw : null;
+    const ts = normalizeMinuteTimestamp(row.showTime, nowMs);
+    if (!id || !title || !ts) continue;
+    const fp = `${ts.formatted}:${title.slice(0, 40)}`;
+    if (seen.has(fp)) continue;
+    seen.add(fp);
+    items.push({
+      id,
+      title,
+      summary,
+      publishedAtMinute: ts.formatted,
+      tag: TOPIC_TAG_ZH[topic],
+    });
+  }
+  return items;
 }

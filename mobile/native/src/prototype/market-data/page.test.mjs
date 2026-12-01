@@ -79,7 +79,7 @@ function harness({ locale = 'zh', analyze = async () => true, result = report(),
     '../design': design, './core': core, '../company-research/page': { CompanyResearchPanel: 'CompanyResearchPanel' },
     '../wealth/cleanse': wealthCleanse,
     '../wealth/kline-chart': { StockKlineChart: 'StockKlineChart' },
-    './crypto-kline': { CRYPTO_ASSETS, GLOBAL_COMPANIES, matchGlobalCompanies, fetchCryptoBundle: async () => { throw new Error('offline'); }, fetchGlobalCompanyBundle: async () => { throw new Error('offline'); } },
+    './crypto-kline': { CRYPTO_ASSETS, GLOBAL_COMPANIES, matchGlobalCompanies, fetchCryptoBundle: async () => { throw new Error('offline'); }, fetchGlobalCompanyBundle: async () => { throw new Error('offline'); }, fetchLiveNewsByTopic: async () => [] },
     './use-market-data': { useMarketData(selected, enabled) {
       marketSelections.push({ selected, enabled });
       return { report: result && core.marketQueryKey(selected) === core.marketQueryKey(result.query) ? result : null, phase: 'ready', stale: false, fromCache: false,

@@ -10,12 +10,15 @@ import {
   CRYPTO_ASSETS,
   fetchCryptoBundle,
   fetchGlobalCompanyBundle,
+  fetchLiveNewsByTopic,
   matchGlobalCompanies,
   type CryptoBundle,
   type CryptoInterval,
   type CryptoSymbol,
   type GlobalCompanyBundle,
   type GlobalCompanyItem,
+  type LiveNewsItem,
+  type LiveNewsTopic,
 } from './crypto-kline';
 import {
   buildStockAnalysisDraft,
@@ -303,20 +306,33 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
   const loading = market.phase === 'loading';
   const oldResult = Boolean(market.report && (market.stale || market.phase === 'error' || market.phase === 'cancelled'));
   const newsCache = market.report?.kind === 'news' ? market.report.newsCache : undefined;
-  const newsAutoTriggered = useRef<string | null>(null);
 
-  // Auto-fetch headlines when entering or switching topics in the News tab
+  // Live 7x24 headlines feed for immediate display when clicking any news topic
+  const [liveNews, setLiveNews] = useState<LiveNewsItem[]>([]);
+  const [liveNewsLoading, setLiveNewsLoading] = useState(false);
+  const [liveNewsError, setLiveNewsError] = useState<string | null>(null);
+  const [liveNewsTick, setLiveNewsTick] = useState(0);
+
   useEffect(() => {
-    if (!active || companies || query.kind !== 'news' || !directRead) return;
-    const key = marketQueryKey(query);
-    if (market.report || market.phase !== 'idle' || market.coolingDown || newsAutoTriggered.current === key) return;
-    newsAutoTriggered.current = key;
+    if (!active || companies || query.kind !== 'news' || market.report) return;
+    const topic = query.topic as LiveNewsTopic;
+    const ctrl = new AbortController();
     let cancelled = false;
-    void Promise.resolve().then(() => {
-      if (!cancelled) market.run();
+    void Promise.resolve().then(async () => {
+      if (cancelled) return;
+      setLiveNewsLoading(true);
+      setLiveNewsError(null);
+      try {
+        const items = await fetchLiveNewsByTopic(topic, expoFetch, ctrl.signal);
+        if (!cancelled && !ctrl.signal.aborted) setLiveNews(items);
+      } catch (err) {
+        if (!cancelled && !ctrl.signal.aborted) setLiveNewsError(String((err as Error)?.message ?? 'LOAD_FAILED'));
+      } finally {
+        if (!cancelled && !ctrl.signal.aborted) setLiveNewsLoading(false);
+      }
     });
-    return () => { cancelled = true; };
-  }, [active, companies, directRead, market, query]);
+    return () => { cancelled = true; ctrl.abort(); };
+  }, [active, companies, query, market.report, liveNewsTick]);
 
   // Auto-load Binance / OKX live K-line whenever user selects any crypto coin or interval
   useEffect(() => {
@@ -772,20 +788,28 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
         <View style={{ gap: 14, padding: 20, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
             <Type size={16} weight="600">{text('选择热点主题', 'Choose a topic')}</Type>
-            <Button label={loading ? text('正在刷新…', 'Refreshing…') : text('刷新热点', 'Refresh news')} disabled={!active || loading || market.coolingDown} onPress={market.run} />
+            <Button
+              label={loading || liveNewsLoading ? text('正在刷新…', 'Refreshing…') : text('刷新热点', 'Refresh news')}
+              disabled={!active || loading || liveNewsLoading || market.coolingDown}
+              onPress={() => {
+                market.run();
+                setLiveNewsTick(t => t + 1);
+              }}
+            />
           </View>
           <Group>
             {([['central_banks', '央行动态', 'Central banks'], ['fed', '美联储', 'Federal Reserve'], ['markets', '金融市场', 'Markets'], ['crypto', '加密资产', 'Crypto'], ['technology', '科技', 'Technology']] as const).map(([topic, zh, en]) => (
               <Button key={topic} label={text(zh, en)} selected={query.kind === 'news' && query.topic === topic} onPress={() => choose({ kind: 'news', topic })} />
             ))}
           </Group>
-          {loading && !market.report ? (
+          {(loading || liveNewsLoading) && !market.report && !liveNews.length ? (
             <View style={{ paddingVertical: 20, alignItems: 'center', gap: 8 }}>
               <ActivityIndicator color={colors.accent} />
               <Type size={13} muted>{text('正在加载该主题最新热点…', 'Loading latest headlines for this topic...')}</Type>
             </View>
           ) : null}
-          {market.phase === 'error' ? <Type size={14} color={colors.danger}>{marketErrorText(market.error, locale)}</Type> : null}
+          {!market.report && !liveNews.length && liveNewsError ? <Type size={14} color={colors.danger}>{text('热点暂时加载失败，请点击刷新热点重试。', 'Unable to load headlines. Tap Refresh news to retry.')}</Type> : null}
+          {market.phase === 'error' && !liveNews.length ? <Type size={14} color={colors.danger}>{marketErrorText(market.error, locale)}</Type> : null}
         </View>
 
         {market.report ? <View style={{ gap: 18 }}>
@@ -808,7 +832,38 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
           <View style={{ gap: 6, padding: 12, borderRadius: 12, backgroundColor: colors.soft }}>
             {market.report.limitations.map(item => <Type key={item} size={12} muted>• {marketLimitationText(item, locale)}</Type>)}
           </View>
-        </View> : null}
+        </View> : liveNews.length ? (
+          <View style={{ gap: 14 }}>
+            <View style={{ gap: 10, padding: 16, borderRadius: 16, backgroundColor: colors.soft, borderLeftWidth: 4, borderLeftColor: colors.accent }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                <Type size={15} weight="600">{text(`实时热点（共 ${liveNews.length} 条）`, `Live headlines (${liveNews.length} items)`)}</Type>
+                <Button
+                  primary
+                  icon={MessageSquare}
+                  label={text('用于对话', 'Use in chat')}
+                  onPress={() => {
+                    setHandoffError(false);
+                    setHandoffDraft([
+                      text('请帮我梳理以下最新财经热点的核心主线、关联板块与潜在风险（区分事实与推断，不构成投资建议）：', 'Summarize the key themes, affected sectors and risks from these live headlines:'),
+                      '',
+                      ...liveNews.slice(0, 8).map(item => `[${item.publishedAtMinute}] ${item.title}`),
+                    ].join('\n'));
+                  }}
+                />
+              </View>
+            </View>
+            {liveNews.map(item => (
+              <View key={item.id} style={{ gap: 8, padding: 18, borderRadius: 16, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line }}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <Badge label={item.tag} accent />
+                  <Type size={12} mono muted>{item.publishedAtMinute}</Type>
+                </View>
+                <Type size={15} weight="600" selectable>{item.title}</Type>
+                {item.summary ? <Type size={13} muted selectable>{item.summary}</Type> : null}
+              </View>
+            ))}
+          </View>
+        ) : null}
       </View>
     )}
 
