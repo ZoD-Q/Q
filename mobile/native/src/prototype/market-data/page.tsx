@@ -355,6 +355,7 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
   const [query, setQuery] = useState<MarketQuery>(initialQuery ?? { kind: 'crypto', asset: 'BTC' });
   const [companies, setCompanies] = useState(Boolean(initialCompanyQuery || initialCompanyIssuerId || initialCompanyView || initialCompanyAccession));
   const [quickCompanyQuery, setQuickCompanyQuery] = useState<string | undefined>(initialCompanyQuery);
+  const [quickScenarioId, setQuickScenarioId] = useState<'nvidia' | 'apple' | null>(null);
   const [outbound, setOutbound] = useState<Outbound | null>(null);
   const [sourceDetails, setSourceDetails] = useState(false);
   const [linkError, setLinkError] = useState(false);
@@ -491,20 +492,33 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
           <Type size={13} muted>{text('此来源不允许浏览器跨域直接读取，本页不会发送这项请求。在小Q App的「金融数据」中可以查询，也可打开下方官方页面核对资料。', 'This source does not allow direct cross-origin browser reads, so this page will not send that request. Query it in Financial data in the Q app, or check the official page below.')}</Type>
         </View> : null}
 
-        <Group>
-          {directRead ? <Button primary label={loading ? text('正在查询…', 'Querying…') : market.report ? text('刷新资料', 'Refresh data') : market.phase === 'error' ? text('重试查询', 'Retry query') : text('查询公开资料', 'Query public data')} disabled={!active || loading || market.coolingDown} onPress={market.run} /> : <Button primary icon={ExternalLink} label={text('查看官方来源', 'View official source')} onPress={() => preview({ title: currentProvider, url: marketOfficialPage(query) })} />}
-          {loading ? <Button label={text('取消查询', 'Cancel query')} onPress={market.cancel} /> : null}
-          <Button icon={ExternalLink} label={text('来源说明', 'Source details')} onPress={() => preview({ title: currentProvider, url: providerUrl })} />
-        </Group>
+        {query.kind !== 'news' ? (
+          <>
+            <Group>
+              {directRead ? <Button primary label={loading ? text('正在查询…', 'Querying…') : market.report ? text('刷新资料', 'Refresh data') : market.phase === 'error' ? text('重试查询', 'Retry query') : text('查询公开资料', 'Query public data')} disabled={!active || loading || market.coolingDown} onPress={market.run} /> : <Button primary icon={ExternalLink} label={text('查看官方来源', 'View official source')} onPress={() => preview({ title: currentProvider, url: marketOfficialPage(query) })} />}
+              {loading ? <Button label={text('取消查询', 'Cancel query')} onPress={market.cancel} /> : null}
+              <Button icon={ExternalLink} label={text('来源说明', 'Source details')} onPress={() => preview({ title: currentProvider, url: providerUrl })} />
+            </Group>
 
-        <View accessibilityLiveRegion="polite" style={{ gap: 6 }}>
-          {directRead && market.phase === 'idle' ? <Type size={13} muted>{text('尚未查询；打开页面不会自动请求公开资料。', 'Not queried. Opening this page does not request public data.')}</Type> : null}
-          {loading ? <Type size={13} color={colors.accent}>{text('正在读取所选来源；离页或应用进入后台会取消。', 'Reading the selected source. Leaving the page or backgrounding the app cancels the request.')}</Type> : null}
-          {market.phase === 'cancelled' ? <Type size={13} muted>{text('查询已取消，迟到的响应不会显示。', 'Query cancelled. Late responses will not be displayed.')}</Type> : null}
-          {market.phase === 'error' ? <Type size={14} color={colors.danger}>{marketErrorText(market.error, locale)}</Type> : null}
-          {market.coolingDown && !loading ? <Type size={12} mono muted>{text('为尊重来源更新频率与限流，下次可查询时间：', 'To respect source updates and rate limits, next query: ')}{timestamp(market.nextAllowedAt ? new Date(market.nextAllowedAt).toISOString() : null, '—')}</Type> : null}
-          {market.phase === 'cooldown' && !market.coolingDown ? <Type size={13} muted>{text('现在可以手动重试。', 'You may retry manually now.')}</Type> : null}
-        </View>
+            <View accessibilityLiveRegion="polite" style={{ gap: 6 }}>
+              {directRead && market.phase === 'idle' ? <Type size={13} muted>{text('尚未查询；打开页面不会自动请求公开资料。', 'Not queried. Opening this page does not request public data.')}</Type> : null}
+              {loading ? <Type size={13} color={colors.accent}>{text('正在读取所选来源；离页或应用进入后台会取消。', 'Reading the selected source. Leaving the page or backgrounding the app cancels the request.')}</Type> : null}
+              {market.phase === 'cancelled' ? <Type size={13} muted>{text('查询已取消，迟到的响应不会显示。', 'Query cancelled. Late responses will not be displayed.')}</Type> : null}
+              {market.phase === 'error' ? <Type size={14} color={colors.danger}>{marketErrorText(market.error, locale)}</Type> : null}
+              {market.coolingDown && !loading ? <Type size={12} mono muted>{text('为尊重来源更新频率与限流，下次可查询时间：', 'To respect source updates and rate limits, next query: ')}{timestamp(market.nextAllowedAt ? new Date(market.nextAllowedAt).toISOString() : null, '—')}</Type> : null}
+              {market.phase === 'cooldown' && !market.coolingDown ? <Type size={13} muted>{text('现在可以手动重试。', 'You may retry manually now.')}</Type> : null}
+            </View>
+          </>
+        ) : (
+          <View accessibilityLiveRegion="polite" style={{ gap: 8 }}>
+            <Group>
+              <Button label={loading ? text('正在刷新…', 'Refreshing…') : text('刷新热点', 'Refresh news')} disabled={!active || loading || market.coolingDown} onPress={market.run} />
+              {loading ? <Button label={text('取消查询', 'Cancel query')} onPress={market.cancel} /> : null}
+              <Button icon={ExternalLink} label={text('来源说明', 'Source details')} onPress={() => preview({ title: currentProvider, url: providerUrl })} />
+            </Group>
+            {market.phase === 'error' ? <Type size={14} color={colors.danger}>{marketErrorText(market.error, locale)}</Type> : null}
+          </View>
+        )}
       </View>
 
       {/* Rich Interactive Initial Workspace (visible before first query completes) */}
@@ -514,35 +528,58 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
           <View style={{ gap: 12, padding: 20, borderRadius: 18, backgroundColor: colors.soft, borderWidth: 1, borderColor: colors.line }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
               <Type size={16} weight="600">{text('快捷研究场景', 'Quick research workflows')}</Type>
-              <Badge label={text('一键定位', 'One-tap preset')} accent />
+              <Badge label={text('点击展开详情', 'Tap for details')} accent />
             </View>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={text('查看 NVIDIA 全球公司财报', 'Research NVIDIA financials')}
-                onPress={() => openCompanies('NVIDIA')}
-                style={({ pressed }) => ({ flex: 1, minWidth: 200, padding: 14, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, gap: 6, opacity: pressed ? 0.72 : 1 })}
+                onPress={() => setQuickScenarioId(curr => curr === 'nvidia' ? null : 'nvidia')}
+                style={({ pressed }) => ({
+                  flex: 1,
+                  minWidth: 200,
+                  padding: 14,
+                  borderRadius: 14,
+                  backgroundColor: quickScenarioId === 'nvidia' ? colors.accentBg : colors.surface,
+                  borderWidth: 1,
+                  borderColor: quickScenarioId === 'nvidia' ? colors.accent : colors.line,
+                  gap: 6,
+                  opacity: pressed ? 0.72 : 1,
+                })}
               >
                 <Badge label={text('公司研究', 'Company')} accent />
                 <Type size={14} weight="600">{text('NVIDIA · 英伟达财报速查', 'NVIDIA · Financials & filings')}</Type>
-                <Type size={12} muted>{text('直达全球公司研究并预填检索词', 'Jump to global company search prefilled')}</Type>
+                <Type size={12} muted>{text('点击展开核心研究指标、SEC 入口与检索', 'Tap to inspect key metrics & SEC entry')}</Type>
               </Pressable>
 
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={text('查看 Apple 全球公司财报', 'Research Apple financials')}
-                onPress={() => openCompanies('Apple')}
-                style={({ pressed }) => ({ flex: 1, minWidth: 200, padding: 14, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, gap: 6, opacity: pressed ? 0.72 : 1 })}
+                onPress={() => setQuickScenarioId(curr => curr === 'apple' ? null : 'apple')}
+                style={({ pressed }) => ({
+                  flex: 1,
+                  minWidth: 200,
+                  padding: 14,
+                  borderRadius: 14,
+                  backgroundColor: quickScenarioId === 'apple' ? colors.accentBg : colors.surface,
+                  borderWidth: 1,
+                  borderColor: quickScenarioId === 'apple' ? colors.accent : colors.line,
+                  gap: 6,
+                  opacity: pressed ? 0.72 : 1,
+                })}
               >
                 <Badge label={text('公司研究', 'Company')} accent />
                 <Type size={14} weight="600">{text('Apple · 苹果 SEC 年报', 'Apple · SEC annual filings')}</Type>
-                <Type size={12} muted>{text('核对标准 XBRL 年度指标与原文片段', 'Inspect standard XBRL facts & excerpts')}</Type>
+                <Type size={12} muted>{text('点击展开年度财务口径、风险与原文入口', 'Tap to inspect annual XBRL & filing entry')}</Type>
               </Pressable>
 
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={text('切换到美联储与欧洲央行动态', 'Switch to central banks news')}
-                onPress={() => choose({ kind: 'news', topic: 'central_banks' })}
+                onPress={() => {
+                  setQuickScenarioId(null);
+                  choose({ kind: 'news', topic: 'central_banks' });
+                }}
                 style={({ pressed }) => ({ flex: 1, minWidth: 200, padding: 14, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, gap: 6, opacity: pressed ? 0.72 : 1 })}
               >
                 <Badge label={text('宏观政策', 'Macro')} />
@@ -550,32 +587,52 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
                 <Type size={12} muted>{text('切换至官方央行新闻缓存，核对发布时间', 'Switch to official central bank cache')}</Type>
               </Pressable>
             </View>
+
+            {quickScenarioId ? (
+              <View style={{ padding: 16, borderRadius: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.accent, gap: 12 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+                  <Type size={15} weight="600">
+                    {quickScenarioId === 'nvidia'
+                      ? text('NVIDIA Corp.（NVDA · SEC CIK 0001045810）研究要点', 'NVIDIA Corp. (NVDA · CIK 0001045810) Research Brief')
+                      : text('Apple Inc.（AAPL · SEC CIK 0000320193）研究要点', 'Apple Inc. (AAPL · CIK 0000320193) Research Brief')}
+                  </Type>
+                  <Badge label="SEC EDGAR · 10-K / 10-Q" accent />
+                </View>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+                  <MetaCell
+                    label={text('核心财务维度', 'Core financial metrics')}
+                    value={text('营收 · 净利润 · 经营现金流 · 总资产 · 总负债', 'Revenue · Net income · Operating cash flow · Assets · Liabilities')}
+                  />
+                  <MetaCell
+                    label={text('重点关注方向', 'Key focus areas')}
+                    value={quickScenarioId === 'nvidia'
+                      ? text('数据中心收入占比、毛利率变动、大客户集中度与出口合规披露', 'Data Center mix, gross margin trend, customer concentration & export disclosures')
+                      : text('硬件与服务业务结构、毛利率、回购分红现金流及地区营收变化', 'Product vs Services mix, gross margin, capital return & regional revenue')}
+                  />
+                </View>
+                <Group>
+                  <Button
+                    primary
+                    label={text('进入全球公司研究检索', 'Open in Global companies')}
+                    onPress={() => openCompanies(quickScenarioId === 'nvidia' ? 'NVIDIA' : 'Apple')}
+                  />
+                  <Button
+                    icon={ExternalLink}
+                    label={text('打开 SEC 官方档案页', 'Open SEC official filings')}
+                    onPress={() => preview({
+                      title: quickScenarioId === 'nvidia' ? 'SEC EDGAR · NVIDIA' : 'SEC EDGAR · Apple',
+                      url: quickScenarioId === 'nvidia'
+                        ? 'https://www.sec.gov/edgar/browse/?CIK=0001045810'
+                        : 'https://www.sec.gov/edgar/browse/?CIK=0000320193',
+                    })}
+                  />
+                </Group>
+              </View>
+            ) : null}
           </View>
 
           {/* Local Interactive Volatility & Drawdown Recovery Simulator */}
           <RiskScenarioSimulator />
-
-          {/* 3-Step Research Flow & Public Source Directory Preview */}
-          <View style={{ gap: 12, padding: 20, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line }}>
-            <Type size={15} weight="600">{text('公开数据研究流程', 'Public Research Workflow')}</Type>
-            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
-              <View style={{ flex: 1, minWidth: 180, padding: 14, borderRadius: 12, backgroundColor: colors.soft, gap: 4 }}>
-                <Badge label="STEP 01" accent />
-                <Type size={14} weight="600">{text('按需点选公开源', 'Select public source')}</Type>
-                <Type size={12} muted>{text('匿名只读，不读取个人账户或持仓信息。', 'Anonymous read-only; no account data accessed.')}</Type>
-              </View>
-              <View style={{ flex: 1, minWidth: 180, padding: 14, borderRadius: 12, backgroundColor: colors.soft, gap: 4 }}>
-                <Badge label="STEP 02" accent />
-                <Type size={14} weight="600">{text('核对源时点与轨迹', 'Verify timestamps & trend')}</Type>
-                <Type size={12} muted>{text('源方更新时间与本机抓取时间独立呈现。', 'Provider time and local fetch time stay separate.')}</Type>
-              </View>
-              <View style={{ flex: 1, minWidth: 180, padding: 14, borderRadius: 12, backgroundColor: colors.soft, gap: 4 }}>
-                <Badge label="STEP 03" accent />
-                <Type size={14} weight="600">{text('带入小Q整理分析', 'Handoff draft to Q')}</Type>
-                <Type size={12} muted>{text('一键填入研究草稿，确认后再交由 AI 分析。', 'Prefill a reviewable research draft before sending.')}</Type>
-              </View>
-            </View>
-          </View>
         </View>
       ) : null}
 

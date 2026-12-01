@@ -135,7 +135,7 @@ test('Web Fed selection reads Q cache instead of asking the user to switch platf
   const h = harness({ locale: 'en', platform: 'web', result: null, market: { phase: 'idle' } });
   const all = h.render();
   assert.ok(!all.some(node => String(node.props.children).includes('does not allow direct cross-origin browser reads')));
-  assert.ok(all.some(node => buttonName(node) === 'Query public data'));
+  assert.ok(all.some(node => buttonName(node) === 'Refresh news'));
   assert.ok(all.some(node => String(node.props.children).includes('shared cache')));
   assert.equal(h.analyses.length, 0);
 });
