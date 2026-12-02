@@ -473,6 +473,20 @@ export function PrototypeApp({ initialPage = "chat", retiredEntry }: { initialPa
   const newChat = () => { chat.newConversation(); navigate("chat"); };
   const open = (id: string) => { chat.openConversation(id); navigate("chat"); };
   useEffect(() => {
+    if (process.env.EXPO_OS !== "web" || typeof window === "undefined" || typeof window.history?.replaceState !== "function") return;
+    try {
+      const nextUrl = new URL(window.location.href);
+      if (page === "chat") nextUrl.searchParams.delete("view");
+      else nextUrl.searchParams.set("view", page);
+      const nextRelative = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
+      if (nextRelative !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+        window.history.replaceState(null, "", nextRelative);
+      }
+    } catch {
+      // Ignore malformed browser URLs in non-standard webviews
+    }
+  }, [page]);
+  useEffect(() => {
     const subscription = AppState.addEventListener("change", value => setForeground(value === "active"));
     return () => subscription.remove();
   }, []);
