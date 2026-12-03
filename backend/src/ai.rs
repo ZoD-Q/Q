@@ -503,6 +503,10 @@ pub async fn chat(
     ApiJson(request): ApiJson<ChatRequest>,
 ) -> ApiResult<Response> {
     request.validate()?;
+    if let Some(connection) = request.plugin_connection_id {
+        crate::plugins::financial::require_persistent_connection(&state, auth.user_id, connection)
+            .await?;
+    }
     let runtime = state.ai.clone().ok_or_else(|| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -536,10 +540,6 @@ pub async fn chat(
     } else {
         None
     };
-    if let Some(connection) = request.plugin_connection_id {
-        crate::plugins::financial::require_persistent_connection(&state, auth.user_id, connection)
-            .await?;
-    }
     let permit = runtime.reserve(auth.user_id)?;
     let plugin = PluginTurn::load(&state, auth.user_id, &request).await?;
     Ok(runtime.response_with_trial(request, permit, plugin, trial))
