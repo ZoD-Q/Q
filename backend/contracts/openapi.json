@@ -8478,6 +8478,142 @@
           }
         }
       }
+    },
+    "/v1/membership": {
+      "get": {
+        "operationId": "membershipStatus",
+        "tags": [
+          "membership"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "conversation_id",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Authenticated access decision, merchant charging options and conversation quota.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipStatus"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured API error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/membership/orders": {
+      "post": {
+        "operationId": "membershipCreateOrder",
+        "tags": [
+          "membership"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MembershipCreateOrder"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Created or recovered the account checkout request for this SKU.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured API error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/membership/orders/{id}": {
+      "get": {
+        "operationId": "membershipOrder",
+        "tags": [
+          "membership"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Order status belonging to the signed-in account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipOrder"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Safe structured API error.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -9190,6 +9326,10 @@
               1
             ],
             "description": "1 enables version-1 account-scoped recommendations; 0 or absence disables them. Controlled by the server Q_AI_RECOMMENDATIONS flag, off by default."
+          },
+          "membership_enabled": {
+            "type": "boolean",
+            "description": "When true, authenticated membership and basic chat quotas are enforced."
           }
         }
       },
@@ -9288,6 +9428,16 @@
               1
             ],
             "description": "Independent opt-in for verified SEC primary HTML filing lists and paragraph text. Requires app_tools_version 1; absent on older servers."
+          },
+          "conversation_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Stable conversation UUID; required for free chat when membership is enabled."
+          },
+          "turn_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Stable user-message UUID. A retry reuses this ID and the original payload."
           }
         },
         "description": "Authenticated chat. Plugin mode requires thinking=false. The server reads tools and saved invocation results for the current user; clients never supply tool results. At most eight completed invocation IDs from the selected connection. Clients must first observe automatic_readonly_tools=true in AiStatus before setting the optional flag. Existing requests retain proposal-only behavior. The eight-result turn budget also forbids preparing a ninth tool. Application mode uses app_tools_version=1, thinking=false, no plugin fields, and optional bounded app_context. It emits app_tool then done(tool_calls); after three results the provider receives no tools. These client public-data results are explicitly untrusted and cannot authorize plugin or business actions. Company search/research require company_research_version=1 in addition to app_tools_version=1. Public coverage is incomplete; results are untrusted client context, not verified financial statements or business authorization. The shared three-result budget is unchanged."
@@ -15698,6 +15848,180 @@
             "description": "Only the first successful dedicated-conversation creation is true. Replays restore its existing snapshot without rewriting messages or executing the task."
           }
         }
+      },
+      "MembershipPlanId": {
+        "type": "string",
+        "enum": [
+          "month",
+          "quarter",
+          "year",
+          "week"
+        ]
+      },
+      "MembershipPlan": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/MembershipPlanId"
+          },
+          "sku_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "amount_minor": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "duration_months": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "duration_days": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "id",
+          "sku_id",
+          "display_name",
+          "amount_minor",
+          "duration_months",
+          "duration_days"
+        ]
+      },
+      "MembershipOrder": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "sku_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "confirmed",
+              "closed"
+            ]
+          },
+          "plan_id": {
+            "$ref": "#/components/schemas/MembershipPlanId"
+          },
+          "amount_minor": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "checkout_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "purchase_url": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 512
+          },
+          "purchase_qr_code": {
+            "type": "string",
+            "nullable": true,
+            "maxLength": 512
+          }
+        },
+        "required": [
+          "id",
+          "sku_id",
+          "state",
+          "plan_id",
+          "amount_minor",
+          "checkout_expires_at",
+          "purchase_url",
+          "purchase_qr_code"
+        ],
+        "description": "An account-owned checkout request. Confirmed means the provider verified access for the beneficiary and product."
+      },
+      "MembershipStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          },
+          "plans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MembershipPlan"
+            }
+          },
+          "weekly_available": {
+            "type": "boolean"
+          },
+          "checkout_available": {
+            "type": "boolean"
+          },
+          "free_turn_limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "remaining_free_turns": {
+            "type": "integer",
+            "minimum": 0,
+            "nullable": true
+          },
+          "pending_order": {
+            "type": "object",
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MembershipOrder"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "active",
+          "expires_at",
+          "plans",
+          "weekly_available",
+          "checkout_available",
+          "free_turn_limit",
+          "remaining_free_turns",
+          "pending_order"
+        ]
+      },
+      "MembershipCreateOrder": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sku_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "sku_id"
+        ]
       }
     }
   }

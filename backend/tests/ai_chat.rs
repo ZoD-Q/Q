@@ -175,6 +175,62 @@ impl Harness {
 async fn read_json(response: Response) -> Value {
     serde_json::from_slice(&to_bytes(response.into_body(), 1_000_000).await.unwrap()).unwrap()
 }
+
+#[tokio::test]
+#[ignore = "requires a dedicated TEST_DATABASE_URL; only contacts a loopback fixture"]
+async fn free_membership_streams_count_completed_turns_and_replay_the_last_turn() {
+    let mut harness = Harness::new().await;
+    Arc::get_mut(&mut harness.state.membership).unwrap().enabled = true;
+    let token = harness.register("chat_member").await;
+    let chat = Uuid::new_v4();
+    let body = |turn: Uuid| {
+        json!({
+            "model":"deepseek-flash","thinking":false,
+            "conversation_id":chat,"turn_id":turn,
+            "messages":[{"role":"user","content":"Keep this conversation going."}]
+        })
+    };
+    let mut last = Uuid::nil();
+    for _ in 0..10 {
+        last = Uuid::new_v4();
+        let response = harness
+            .request("POST", "/v1/ai/chat", Some(&token), Some(body(last)))
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), 128_000).await.unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains("event: done"));
+    }
+    let response = harness
+        .request("POST", "/v1/ai/chat", Some(&token), Some(body(last)))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = to_bytes(response.into_body(), 128_000).await.unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains("Fixture answer"));
+    assert_eq!(harness.calls.load(Ordering::SeqCst), 10);
+    let response = harness
+        .request(
+            "POST",
+            "/v1/ai/chat",
+            Some(&token),
+            Some(body(Uuid::new_v4())),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        read_json(response).await["error"]["code"],
+        "FREE_CHAT_LIMIT"
+    );
+    let fresh = harness
+        .request(
+            "GET",
+            &format!("/v1/membership?conversation_id={}", Uuid::new_v4()),
+            Some(&token),
+            None,
+        )
+        .await;
+    assert_eq!(read_json(fresh).await["remaining_free_turns"], 10);
+    harness.finish().await;
+}
 fn request_body(content: &str) -> Value {
     json!({"model":"deepseek-flash","thinking":false,"messages":[{"role":"user","content":content}]})
 }

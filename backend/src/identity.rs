@@ -23,6 +23,7 @@ use crate::{
     validation::{self, ApiJson},
 };
 
+#[derive(Clone)]
 pub struct Authenticated {
     pub user_id: Uuid,
     token_hash: Vec<u8>,
@@ -31,6 +32,9 @@ pub struct Authenticated {
 impl FromRequestParts<AppState> for Authenticated {
     type Rejection = ApiError;
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> ApiResult<Self> {
+        if let Some(verified) = parts.extensions.remove::<Self>() {
+            return Ok(verified);
+        }
         let header = parts
             .headers
             .get(AUTHORIZATION)

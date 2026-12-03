@@ -13,6 +13,7 @@ type Props = {
   active: boolean; onAnalyze: (draft: string, conversationId?: string, signal?: AbortSignal) => Promise<boolean>;
   conversations?: { id: string; title: string }[]; historyBusy?: boolean; historyError?: boolean; hasMoreHistory?: boolean;
   onLoadHistory?: (more: boolean) => void; signedIn?: boolean;
+  token?: string;
   initialCompanyQuery?: string; initialCompanyIssuerId?: string;
   initialCompanyView?: 'overview' | 'filings'; initialCompanyAccession?: string;
 };
@@ -63,7 +64,7 @@ const readableMarket = (value: string, locale: 'zh' | 'en') => /^(?:Q[1-9][0-9]*
   ? locale === 'zh' ? '交易所待核对' : 'Exchange unverified' : value;
 const fetchedTime = (value: string, locale: 'zh' | 'en') => Number.isFinite(Date.parse(value))
   ? new Date(value).toLocaleString(locale === 'zh' ? 'zh-CN' : 'en-US') : locale === 'zh' ? '未提供' : 'Not provided';
-export function CompanyResearchPanel({ active, onAnalyze, conversations = [], historyBusy = false, historyError = false, hasMoreHistory = false, onLoadHistory, signedIn = false, initialCompanyQuery, initialCompanyIssuerId, initialCompanyView, initialCompanyAccession }: Props) {
+export function CompanyResearchPanel({ active, onAnalyze, conversations = [], historyBusy = false, historyError = false, hasMoreHistory = false, onLoadHistory, signedIn = false, token, initialCompanyQuery, initialCompanyIssuerId, initialCompanyView, initialCompanyAccession }: Props) {
   const { text, colors, locale } = useDesign();
   const browser = process.env.EXPO_OS === 'web';
   const [entry] = useState(() => readCompanyResult({ query: initialCompanyQuery, issuerId: initialCompanyIssuerId }));
@@ -127,7 +128,7 @@ export function CompanyResearchPanel({ active, onAnalyze, conversations = [], hi
     if (!keepFilings) { setPendingAccession(null); setFilingCatalog(null); setFilingDocument(null); }
     if (!issuerId) setSearch(null);
     try {
-      const options = { signal: request.signal, transport: expoFetch };
+      const options = { signal: request.signal, transport: expoFetch, token };
       const result = issuerId ? await researchCompany(issuerId, options) : await searchCompanies(query.trim(), options);
       if (!mounted.current || !enabled.current || request.signal.aborted || controller.current !== request) return;
       rememberCompanyResult(result);
@@ -143,7 +144,7 @@ export function CompanyResearchPanel({ active, onAnalyze, conversations = [], hi
     const request = new AbortController(); filingController.current = request;
     setFilingBusy(true); setFilingError(null); setSectionPicker(false); setCancelled(false); setPendingAccession(accession ?? null); setReusedResult(false);
     try {
-      const options = { signal: request.signal, transport: expoFetch, offset, expectedSha256 };
+      const options = { signal: request.signal, transport: expoFetch, offset, expectedSha256, token };
       if (accession) {
         const value = await readCompanyFiling(filingIssuer, accession, options);
         if (mounted.current && enabled.current && !request.signal.aborted && filingController.current === request) { rememberCompanyFilingResult(value); setFilingDocument(value); }

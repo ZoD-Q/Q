@@ -46,6 +46,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     };
     state.plugins = Some(Arc::new(PluginRuntime::from_env()?));
     state.payments = xiaoq_backend::payments::PaymentRuntime::from_env()?.map(Arc::new);
+    state.membership = Arc::new(xiaoq_backend::membership::Membership::from_env()?);
     if let Some(runtime) = state.payments.as_deref() {
         xiaoq_backend::payments::operator::sync_operator_policy(&pool, runtime).await?;
         xiaoq_backend::payments::fx::bootstrap(&pool, runtime).await?;
@@ -59,6 +60,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let listener = tokio::net::TcpListener::bind(bind).await?;
     let social_cleanup = xiaoq_backend::social::spawn_cleanup(pool.clone());
     let market_news_worker = xiaoq_backend::market_data::spawn(pool.clone())?;
+    let membership_worker = state.membership.clone().spawn(pool.clone());
     let payments_worker = state
         .payments
         .clone()
@@ -80,6 +82,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let _ = social_cleanup.await;
     market_news_worker.abort();
     let _ = market_news_worker.await;
+    if let Some(worker) = membership_worker {
+        worker.abort();
+        let _ = worker.await;
+    }
     if let Some(worker) = payments_worker {
         worker.abort();
         let _ = worker.await;

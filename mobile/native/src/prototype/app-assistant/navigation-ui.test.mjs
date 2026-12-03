@@ -89,6 +89,7 @@ function component(path, exportName, imports, options = {}) {
 function chatHarness(overrides = {}, options = {}) {
   const calls = [];
   const controller = { conversation: null, phase: 'idle', busy: false, draft: 'Unsent text must survive', setDraft: value => calls.push(['draft', value]),
+    membership: { enabled: false, active: false, remaining: null, status: null },
     model: 'deepseek-flash', setModel: noop, think: false, setThink: noop, status: { configured: true, app_tools_version: 1 }, statusPhase: 'ready',
     newConversation: () => calls.push(['new']), send: () => calls.push(['send']), retry: () => calls.push(['retry']),
     resumeAppResult: id => calls.push(['resume', id]), ...overrides };
@@ -101,7 +102,7 @@ function chatHarness(overrides = {}, options = {}) {
     './plugin-host/core': plugins, './banking/transfer-composer': { BankTransferComposer: 'BankTransferComposer' },
     './privacy': { openPrivacyPolicy: noop }, './finance-agent/panel': { FinanceTaskSheet: 'FinanceTaskSheet' },
     './finance-agent/result-card': { FinanceResultCard: 'FinanceResultCard' }, './finance-ads': { FinanceAdSettings: 'FinanceAdSettings' },
-  }, { ...options, props: { controller, onOpenPlugins: noop, onOpenFinancialService: noop, onOpenMarketData: noop,
+  }, { ...options, props: { controller, onOpenMembership: noop, onNewChat: noop, onOpenPlugins: noop, onOpenFinancialService: noop, onOpenMarketData: noop,
     onOpenAppAction: action => calls.push(['open', action]) } });
   return { ...h, controller, calls };
 }
@@ -176,11 +177,13 @@ function shellHarness() {
   let revision = 4, previousVisible = true;
   const pushes = [], called = [];
   const controller = { items: [], session: { user: { id: 'owner-a', display_name: 'Fixture' } }, draft: 'Keep draft', privacyEpoch: 0, busy: false, historyBusy: false,
+    membership: { enabled: false, active: false, remaining: null, status: null },
     newConversation: () => called.push('new'), setDraft: () => called.push('draft'), openConversation: () => called.push('open') };
   const h = component('../app-shell.tsx', 'PrototypeApp', {
     './motion': { Reveal: 'Reveal', selectionFeedback: noop }, 'expo-router': { router: { push: path => pushes.push(path) } },
     'expo-router/react-navigation': { useIsFocused: () => true }, './chat': { ChatPage: 'ChatPage', HistoryPage: 'HistoryPage' },
     './account-pages': { ProfilePage: 'ProfilePage' }, './services': { ServicePage: 'ServicePage' },
+    './membership/sheet': { MembershipSheet: 'MembershipSheet' },
     './ai-chat/use-chat': { useChat(visible) { if (visible !== previousVisible) { controller.privacyEpoch++; previousVisible = visible; } return controller; } },
     './plugin-workbench/workbench': { PluginWorkbenchPage: 'PluginWorkbenchPage' }, './plugin-host/page': { PluginHostPage: 'PluginHostPage' },
     './plugin-host/core': plugins, './account/account-state': { useQAccount: () => ({ session: controller.session }) },

@@ -132,25 +132,26 @@ export class MarketDataSession {
   }
 }
 
-export function useMarketData(query: MarketQuery, active: boolean) {
+export function useMarketData(query: MarketQuery, active: boolean, token?: string) {
   const key = marketQueryKey(query);
   const [state, setState] = useState<MarketDataState>(() => idle(key));
   const [clock, setClock] = useState(Date.now);
   const foreground = useRef(AppState.currentState === 'active');
-  const current = useRef({ query, key, active });
+  const current = useRef({ query, key, active, token });
   const session = useRef<MarketDataSession | null>(null);
   useLayoutEffect(() => {
-    current.current = { query, key, active };
+    if (current.current.token !== token) session.current?.cancel();
+    current.current = { query, key, active, token };
     if (!session.current) {
       session.current = new MarketDataSession(query, {
-        request: (selected, signal) => requestMarketReport(selected, { transport: expoFetch, signal }),
+        request: (selected, signal) => requestMarketReport(selected, { transport: expoFetch, signal, token: current.current.token }),
         onChange: next => { setState(next); setClock(Date.now()); },
         isCurrent: selectedKey => current.current.active && foreground.current && current.current.key === selectedKey,
         memory: publicMemory,
       });
     }
     session.current.configure(query, active && foreground.current);
-  }, [query, key, active]);
+  }, [query, key, active, token]);
   useEffect(() => {
     const syncForeground = (next: string | null | undefined) => {
       foreground.current = next === 'active';

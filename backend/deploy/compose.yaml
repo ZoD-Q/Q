@@ -56,8 +56,19 @@ services:
       Q_TRUSTED_PROXY_IPS: ${Q_GATEWAY_APPLICATION_IP:?set the verified fixed gateway IP}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       Q_AI_RECOMMENDATIONS: ${Q_AI_RECOMMENDATIONS:-false}
+      Q_MEMBERSHIP_ENABLED: ${Q_MEMBERSHIP_ENABLED:-false}
+      Q_NOWPAY_PRODUCT_ID: ${Q_NOWPAY_PRODUCT_ID:-}
+      Q_ALIPAY_APP_ID: ${Q_ALIPAY_APP_ID:-}
+      Q_ALIPAY_APP_PRIVATE_KEY_FILE: /run/secrets/q-nowpay/app-private-key.pem
+      Q_ALIPAY_PUBLIC_KEY_FILE: /run/secrets/q-nowpay/alipay-public-key.pem
+      Q_ALIPAY_RETURN_URL: ${Q_ALIPAY_RETURN_URL:-}
       Q_CORS_ORIGINS: ${Q_CORS_ORIGINS:-http://localhost:8081,http://127.0.0.1:8081}
       RUST_LOG: xiaoq_backend=info
+    volumes:
+      - type: bind
+        source: ${Q_ALIPAY_KEYS_DIR:-/etc/q/nowpay}
+        target: /run/secrets/q-nowpay
+        read_only: true
     depends_on:
       db:
         condition: service_healthy

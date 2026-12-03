@@ -217,6 +217,20 @@ async fn erase(
         ));
     }
     crate::ledger::real_hkd::guard_deletion(&mut tx, user_id).await?;
+    let membership_pending: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM membership_orders WHERE user_id=$1 AND state='pending')
+             OR EXISTS(SELECT 1 FROM membership_nowpay_purchases WHERE user_id=$1
+                AND state='pending' AND checkout_expires_at IS NOT NULL)",
+    )
+    .bind(user_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    if membership_pending {
+        return Err(ApiError::conflict(
+            "MEMBERSHIP_ORDER_PENDING",
+            "Wait for the membership order to be confirmed or closed before deleting the account.",
+        ));
+    }
     let replacement_handle = unused_deleted_handle(&mut tx).await?;
     purge_private_data(&mut tx, user_id)
         .await
@@ -285,6 +299,9 @@ async fn purge_private_data(
         "INSERT INTO account_erased_operations(user_id,kind,idempotency_key,operation_id) SELECT user_id,'plugin',idempotency_key,id FROM plugin_invocations WHERE user_id=$1 ON CONFLICT DO NOTHING",
         "DELETE FROM sessions WHERE user_id=$1",
         "DELETE FROM ai_conversations WHERE user_id=$1",
+        "DELETE FROM membership_chat_turns WHERE user_id=$1",
+        "DELETE FROM membership_nowpay_entitlements WHERE user_id=$1",
+        "UPDATE membership_nowpay_purchases SET state='closed', callback_url=NULL WHERE user_id=$1 AND state='pending' AND checkout_expires_at IS NULL",
         "DELETE FROM plugin_financial_credentials WHERE user_id=$1",
         "DELETE FROM plugin_oauth_tokens WHERE user_id=$1",
         "DELETE FROM plugin_oauth_attempts WHERE user_id=$1",
