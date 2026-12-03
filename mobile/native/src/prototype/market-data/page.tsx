@@ -98,10 +98,11 @@ function ResultRecords({ report, preview }: { report: MarketReport; preview: (li
   </View>;
 }
 
-export function MarketDataPage({ active, onAnalyze, conversations = [], historyBusy = false, historyError = false, hasMoreHistory = false, onLoadHistory, signedIn = false, initialQuery, initialCompanyQuery, initialCompanyIssuerId, initialCompanyView, initialCompanyAccession }: {
+export function MarketDataPage({ active, onAnalyze, conversations = [], historyBusy = false, historyError = false, hasMoreHistory = false, onLoadHistory, signedIn = false, token, initialQuery, initialCompanyQuery, initialCompanyIssuerId, initialCompanyView, initialCompanyAccession }: {
   active: boolean; onAnalyze: (draft: string, conversationId?: string, signal?: AbortSignal) => Promise<boolean>;
   conversations?: { id: string; title: string }[]; historyBusy?: boolean; historyError?: boolean; hasMoreHistory?: boolean;
   onLoadHistory?: (more: boolean) => void; signedIn?: boolean;
+  token?: string;
   initialQuery?: MarketQuery;
   initialCompanyQuery?: string;
   initialCompanyIssuerId?: string;
@@ -128,7 +129,7 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
     return () => { handoff.current?.abort(); handoff.current = null; };
   }, [active]);
   const directRead = marketDirectReadAllowed(query, process.env.EXPO_OS);
-  const market = useMarketData(query, active && !companies && directRead);
+  const market = useMarketData(query, active && !companies && directRead, token);
   const loading = market.phase === 'loading';
   const oldResult = Boolean(market.report && (market.stale || market.phase === 'error' || market.phase === 'cancelled'));
   const newsCache = market.report?.kind === 'news' ? market.report.newsCache : undefined;
@@ -162,7 +163,7 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
       <Button label={text('全球公司研究', 'Global companies')} selected={companies} onPress={() => { market.cancel(); closeHandoff(); setCompanies(true); }} />
       <Button label={text('新闻热点', 'News themes')} selected={!companies && query.kind === 'news'} onPress={() => choose({ kind: 'news', topic: 'central_banks' })} />
     </Group>
-    {companies ? <CompanyResearchPanel active={active} onAnalyze={onAnalyze} conversations={conversations} historyBusy={historyBusy} historyError={historyError} hasMoreHistory={hasMoreHistory} onLoadHistory={onLoadHistory} signedIn={signedIn} initialCompanyQuery={initialCompanyQuery} initialCompanyIssuerId={initialCompanyIssuerId} initialCompanyView={initialCompanyView} initialCompanyAccession={initialCompanyAccession} /> : <>
+    {companies ? <CompanyResearchPanel active={active} onAnalyze={onAnalyze} conversations={conversations} historyBusy={historyBusy} historyError={historyError} hasMoreHistory={hasMoreHistory} onLoadHistory={onLoadHistory} signedIn={signedIn} token={token} initialCompanyQuery={initialCompanyQuery} initialCompanyIssuerId={initialCompanyIssuerId} initialCompanyView={initialCompanyView} initialCompanyAccession={initialCompanyAccession} /> : <>
     <View style={{ gap: 12 }}>
       <Type size={15} weight="600">{query.kind === 'crypto' ? text('选择资产', 'Choose an asset') : query.kind === 'filings' ? text('选择公司', 'Choose a company') : text('选择主题', 'Choose a topic')}</Type>
       <Group>

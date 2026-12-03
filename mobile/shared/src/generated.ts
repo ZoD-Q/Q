@@ -1781,6 +1781,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/membership": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["membershipStatus"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/membership/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["membershipCreateOrder"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/membership/orders/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["membershipOrder"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1983,6 +2031,8 @@ export interface components {
              * @enum {integer}
              */
             recommendations_version?: 0 | 1;
+            /** @description When true, authenticated membership and basic chat quotas are enforced. */
+            membership_enabled?: boolean;
         };
         AiHistoryMessage: {
             /** @enum {string} */
@@ -2021,6 +2071,16 @@ export interface components {
              * @enum {integer}
              */
             filing_research_version?: 1;
+            /**
+             * Format: uuid
+             * @description Stable conversation UUID; required for free chat when membership is enabled.
+             */
+            conversation_id?: string;
+            /**
+             * Format: uuid
+             * @description Stable user-message UUID. A retry reuses this ID and the original payload.
+             */
+            turn_id?: string;
         };
         AiUsage: {
             prompt_tokens: number;
@@ -3559,6 +3619,45 @@ export interface components {
             conversation: components["schemas"]["AiConversation"] | null;
             /** @description Only the first successful dedicated-conversation creation is true. Replays restore its existing snapshot without rewriting messages or executing the task. */
             created: boolean;
+        };
+        /** @enum {string} */
+        MembershipPlanId: "month" | "quarter" | "year" | "week";
+        MembershipPlan: {
+            id: components["schemas"]["MembershipPlanId"];
+            sku_id: string;
+            display_name: string;
+            amount_minor: number;
+            duration_months: number;
+            duration_days: number;
+        };
+        /** @description An account-owned checkout request. Confirmed means the provider verified access for the beneficiary and product. */
+        MembershipOrder: {
+            /** Format: uuid */
+            id: string;
+            sku_id: string;
+            /** @enum {string} */
+            state: "pending" | "confirmed" | "closed";
+            plan_id: components["schemas"]["MembershipPlanId"];
+            amount_minor: number;
+            /** Format: date-time */
+            checkout_expires_at: string | null;
+            purchase_url: string | null;
+            purchase_qr_code: string | null;
+        };
+        MembershipStatus: {
+            enabled: boolean;
+            active: boolean;
+            /** Format: date-time */
+            expires_at: string | null;
+            plans: components["schemas"]["MembershipPlan"][];
+            weekly_available: boolean;
+            checkout_available: boolean;
+            free_turn_limit: number;
+            remaining_free_turns: number | null;
+            pending_order: components["schemas"]["MembershipOrder"] | null;
+        };
+        MembershipCreateOrder: {
+            sku_id: string;
         };
     };
     responses: never;
@@ -9483,6 +9582,101 @@ export interface operations {
                 };
             };
             /** @description Safe structured error. Authentication, ownership, disabled feature, stale source/capability, expired card, rate/size limits and idempotency conflicts are checked server-side. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    membershipStatus: {
+        parameters: {
+            query?: {
+                conversation_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Authenticated access decision, merchant charging options and conversation quota. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipStatus"];
+                };
+            };
+            /** @description Safe structured API error. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    membershipCreateOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MembershipCreateOrder"];
+            };
+        };
+        responses: {
+            /** @description Created or recovered the account checkout request for this SKU. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipOrder"];
+                };
+            };
+            /** @description Safe structured API error. */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorBody"];
+                };
+            };
+        };
+    };
+    membershipOrder: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Order status belonging to the signed-in account. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MembershipOrder"];
+                };
+            };
+            /** @description Safe structured API error. */
             default: {
                 headers: {
                     [name: string]: unknown;

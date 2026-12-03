@@ -73,8 +73,9 @@ test('selected-bank chat keeps model availability and its working refresh action
     './finance-ads': { FinanceAdSettings: 'FinanceAdSettings' },
   });
   let checks = 0;
-  const controller = { conversation: null, phase: 'idle', draft: '', setDraft: noop, model: 'deepseek-flash', setModel: noop, think: false, setThink: noop, plugin: bank, status: { configured: false }, statusPhase: 'unconfigured', statusBusy: false, statusError: '', reconnect: () => { checks++; } };
-  const render = () => { cursor = 0; return nodes(ChatPage({ controller, onOpenPlugins: noop, onOpenFinancialService: noop, onOpenMarketData: noop })); };
+  const controller = { conversation: null, phase: 'idle', draft: '', setDraft: noop, model: 'deepseek-flash', setModel: noop, think: false, setThink: noop, plugin: bank, status: { configured: false }, statusPhase: 'unconfigured', statusBusy: false, statusError: '', reconnect: () => { checks++; },
+    membership: { enabled: false, active: false, remaining: null, status: null } };
+  const render = () => { cursor = 0; return nodes(ChatPage({ controller, onOpenMembership: noop, onNewChat: noop, onOpenPlugins: noop, onOpenFinancialService: noop, onOpenMarketData: noop })); };
   const statusSheet = tree => tree.find(node => node.type === 'Sheet' && node.props.title === '对话状态');
   for (const statusPhase of ['unconfigured', 'error']) {
     controller.statusPhase = statusPhase;

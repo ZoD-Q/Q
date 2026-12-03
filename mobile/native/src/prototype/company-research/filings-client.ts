@@ -3,7 +3,7 @@ import { CompanyResearchError } from './core';
 import { decodeFilingCatalog, decodeFilingDocument, isFilingAccession, isFilingCik, isFilingIssuerId } from './filings-core';
 import type { FilingCatalog, FilingDocument } from './filings-core';
 
-export type FilingRequestOptions = { transport: typeof fetch; signal: AbortSignal; apiBaseUrl?: string };
+export type FilingRequestOptions = { transport: typeof fetch; signal: AbortSignal; apiBaseUrl?: string; token?: string };
 export type FilingPageOptions = FilingRequestOptions & { offset?: number; expectedSha256?: string };
 export const FILING_RESPONSE_LIMIT = 512 * 1024;
 export const FILING_TIMEOUT_MS = 40_000;
@@ -24,6 +24,7 @@ async function request<T>(path: string, options: FilingRequestOptions, decode: (
   try {
     const parsedBase = new URL(base);
     if (!['https:', 'http:'].includes(parsedBase.protocol) || parsedBase.username || parsedBase.password || parsedBase.search || parsedBase.hash) throw new Error('invalid API base');
+    if (options.token && parsedBase.protocol !== 'https:' && !['127.0.0.1', 'localhost', '[::1]', '10.0.2.2'].includes(parsedBase.hostname)) throw new Error('insecure API origin');
   } catch { throw new CompanyResearchError('filing_service_unavailable'); }
   const url = `${base}${path}`;
   const parsed = new URL(url);
@@ -36,7 +37,9 @@ async function request<T>(path: string, options: FilingRequestOptions, decode: (
   let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
   try {
     const transport = options.transport;
-    const pending = transport(url, { method: 'GET', credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal, headers: { Accept: 'application/json' } }).then(response => {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (options.token) headers.Authorization = `Bearer ${options.token}`;
+    const pending = transport(url, { method: 'GET', credentials: 'omit', redirect: 'error', cache: 'no-store', referrerPolicy: 'no-referrer', signal: controller.signal, headers }).then(response => {
       if (controller.signal.aborted) { void response.body?.cancel().catch(() => undefined); throw error(); } return response;
     });
     const response = await abortable(pending, controller.signal, error);

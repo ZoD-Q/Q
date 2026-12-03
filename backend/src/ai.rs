@@ -26,6 +26,7 @@ use futures_util::{Stream, StreamExt};
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tokio::time::{Instant as Deadline, timeout_at};
 use uuid::Uuid;
 
@@ -33,6 +34,7 @@ use crate::{
     AppState,
     error::{ApiError, ApiResult},
     identity::Authenticated,
+    membership::{self, trial},
     validation::ApiJson,
 };
 
@@ -78,6 +80,10 @@ pub struct ChatRequest {
     pub thinking: bool,
     pub messages: Vec<ChatMessage>,
     #[serde(default)]
+    pub conversation_id: Option<Uuid>,
+    #[serde(default)]
+    pub turn_id: Option<Uuid>,
+    #[serde(default)]
     pub plugin_connection_id: Option<Uuid>,
     #[serde(default)]
     pub tool_invocation_ids: Vec<Uuid>,
@@ -96,6 +102,19 @@ pub struct ChatRequest {
 }
 
 impl ChatRequest {
+    fn is_basic(&self) -> bool {
+        self.model == ChatModel::Flash
+            && !self.thinking
+            && self.plugin_connection_id.is_none()
+            && self.tool_invocation_ids.is_empty()
+            && !self.automatic_readonly_tools
+            && self.app_tools_version.is_none()
+            && self.company_research_version.is_none()
+            && self.filing_research_version.is_none()
+            && self.app_context.is_empty()
+            && !self.app_final_only
+    }
+
     fn validate(&self) -> ApiResult<()> {
         app_turn::validate(self)?;
         if self.tool_invocation_ids.len() > 8
@@ -185,6 +204,8 @@ pub struct AiStatus {
     company_research_version: u8,
     filing_research_version: u8,
     recommendations_version: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    membership_enabled: Option<bool>,
     models: [ModelInfo; 2],
 }
 pub async fn status(State(state): State<AppState>) -> Json<AiStatus> {
@@ -195,6 +216,7 @@ pub async fn status(State(state): State<AppState>) -> Json<AiStatus> {
         company_research_version: 1,
         filing_research_version: 1,
         recommendations_version: u8::from(state.recommendations_enabled),
+        membership_enabled: state.membership.enabled.then_some(true),
         models: [
             ModelInfo {
                 id: ChatModel::Flash,
@@ -309,11 +331,22 @@ impl AiRuntime {
             user_id,
         })
     }
+    #[cfg(test)]
     fn response(
         self: Arc<Self>,
         request: ChatRequest,
         permit: Admission,
         plugin: Option<PluginTurn>,
+    ) -> Response {
+        self.response_with_trial(request, permit, plugin, None)
+    }
+
+    fn response_with_trial(
+        self: Arc<Self>,
+        request: ChatRequest,
+        permit: Admission,
+        plugin: Option<PluginTurn>,
+        mut trial: Option<trial::TurnLease>,
     ) -> Response {
         let deadline = Deadline::now() + self.total_timeout;
         let model = request.model;
@@ -328,6 +361,7 @@ impl AiRuntime {
         let stream: EventStream = Box::pin(async_stream::stream! {
             // No spawned task: dropping the HTTP body drops this future, upstream and permit.
             let permit = permit;
+            let mut trial_answer = String::new();
             // A preempted recommendation must release its socket before a fourth
             // chat starts an upstream request. The shared semaphore also covers
             // the short interval between cancellation and the rank future dropping.
@@ -389,6 +423,9 @@ impl AiRuntime {
                             Err(error) => { terminal = Err(error); break 'receive; }
                         };
                         if let Some(text) = update.text {
+                            if trial.is_some() {
+                                trial_answer.push_str(&text);
+                            }
                             if phase != "responding" {
                                 phase = "responding";
                                 yield Ok(event("status", json!({"phase":phase})));
@@ -427,26 +464,37 @@ impl AiRuntime {
                     drop(permit);
                     let mut data = json!({"model":model,"finish_reason":finish_reason});
                     if let Some(usage) = usage { data["usage"] = json!(usage); }
+                    if let Some(lease) = trial.as_mut()
+                        && finish_reason == "stop" && !trial_answer.trim().is_empty()
+                        && let Err(error) = lease.complete(&trial_answer, &data).await
+                    {
+                        yield Ok(event("error", json!({"code":error.code,"message":error.message})));
+                        return;
+                    }
                     yield Ok(event("done", data));
                 }
                 Err(error) => yield Ok(event("error", json!({"code":error.code(),"message":error.message()}))),
             }
         });
-        let mut response = Sse::new(stream)
-            .keep_alive(
-                KeepAlive::new()
-                    .interval(Duration::from_secs(15))
-                    .text("keep-alive"),
-            )
-            .into_response();
-        response
-            .headers_mut()
-            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        response
-            .headers_mut()
-            .insert("x-accel-buffering", HeaderValue::from_static("no"));
-        response
+        sse_response(stream)
     }
+}
+
+fn sse_response(stream: EventStream) -> Response {
+    let mut response = Sse::new(stream)
+        .keep_alive(
+            KeepAlive::new()
+                .interval(Duration::from_secs(15))
+                .text("keep-alive"),
+        )
+        .into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+        .headers_mut()
+        .insert("x-accel-buffering", HeaderValue::from_static("no"));
+    response
 }
 
 pub async fn chat(
@@ -455,10 +503,6 @@ pub async fn chat(
     ApiJson(request): ApiJson<ChatRequest>,
 ) -> ApiResult<Response> {
     request.validate()?;
-    if let Some(connection) = request.plugin_connection_id {
-        crate::plugins::financial::require_persistent_connection(&state, auth.user_id, connection)
-            .await?;
-    }
     let runtime = state.ai.clone().ok_or_else(|| {
         ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -466,9 +510,39 @@ pub async fn chat(
             "AI is not configured on this server.",
         )
     })?;
+    let trial = if state.membership.enabled {
+        let input = serde_json::to_vec(&request.messages).map_err(|_| ApiError::internal())?;
+        match membership::reserve_chat(
+            &state,
+            auth.user_id,
+            request.is_basic(),
+            request.conversation_id.zip(request.turn_id),
+            &Sha256::digest(input),
+        )
+        .await?
+        {
+            Some(trial::Reservation::Replay { answer, done }) => {
+                return Ok(sse_response(Box::pin(async_stream::stream! {
+                    yield Ok(event("status", json!({"phase":"responding"})));
+                    for part in delta_chunks(&answer) {
+                        yield Ok(event("delta", json!({"text":part})));
+                    }
+                    yield Ok(event("done", done));
+                })));
+            }
+            Some(trial::Reservation::New(lease)) => Some(lease),
+            None => None,
+        }
+    } else {
+        None
+    };
+    if let Some(connection) = request.plugin_connection_id {
+        crate::plugins::financial::require_persistent_connection(&state, auth.user_id, connection)
+            .await?;
+    }
     let permit = runtime.reserve(auth.user_id)?;
     let plugin = PluginTurn::load(&state, auth.user_id, &request).await?;
-    Ok(runtime.response(request, permit, plugin))
+    Ok(runtime.response_with_trial(request, permit, plugin, trial))
 }
 
 #[derive(Default)]
@@ -798,6 +872,8 @@ mod tests {
         ChatRequest {
             model: ChatModel::Flash,
             thinking: false,
+            conversation_id: None,
+            turn_id: None,
             plugin_connection_id: None,
             tool_invocation_ids: Vec::new(),
             automatic_readonly_tools: false,

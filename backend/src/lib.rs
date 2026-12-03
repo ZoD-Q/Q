@@ -30,6 +30,7 @@ pub mod identity;
 pub mod insurance;
 pub mod ledger;
 pub mod market_data;
+pub mod membership;
 pub mod payments;
 pub mod plugins;
 pub mod profiles;
@@ -52,6 +53,7 @@ pub struct AppState {
     pub plugins: Option<Arc<plugins::PluginRuntime>>,
     pub filings: Arc<filing_research::FilingRuntime>,
     pub payments: Option<Arc<payments::PaymentRuntime>>,
+    pub membership: Arc<membership::Membership>,
     pub recommendations_enabled: bool,
     pub recommendation_gate: Arc<Semaphore>,
 }
@@ -74,6 +76,7 @@ impl AppState {
             plugins: None,
             filings: Arc::new(filing_research::FilingRuntime::new()),
             payments: None,
+            membership: Arc::new(membership::Membership::default()),
             recommendations_enabled: false,
             recommendation_gate: Arc::new(Semaphore::new(1)),
         })
@@ -165,9 +168,9 @@ pub fn app(state: AppState, allowed_origins: Vec<HeaderValue>) -> Router {
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
     Router::new()
         .merge(auth_routes)
-        .merge(social::router())
-        .merge(insurance::router())
-        .merge(recommendations::router())
+        .merge(membership::protect(social::router(), &state))
+        .merge(membership::protect(insurance::router(), &state))
+        .merge(membership::protect(recommendations::router(), &state))
         .route("/health", get(health))
         .route("/v1/auth/logout", post(identity::logout))
         .merge(
@@ -181,20 +184,24 @@ pub fn app(state: AppState, allowed_origins: Vec<HeaderValue>) -> Router {
                 .layer(middleware::from_fn(private_response)),
         )
         .route("/v1/me", get(profiles::me).patch(profiles::patch))
-        .route("/v1/users/lookup", get(profiles::lookup))
         .route("/v1/wallet", get(ledger::wallet))
         .route("/v1/wallet/transactions", get(ledger::history))
-        .route("/v1/wallet/transfers", post(ledger::transfer))
-        .route(
-            "/v1/video/connections",
-            get(video::connections).post(video::create_connection),
-        )
-        .route(
-            "/v1/video/connections/{id}",
-            axum::routing::delete(video::revoke_connection),
-        )
-        .route("/v1/video/jobs", get(video::jobs).post(video::create_job))
-        .route("/v1/video/jobs/{id}", get(video::job))
+        .merge(membership::protect(
+            Router::new()
+                .route("/v1/users/lookup", get(profiles::lookup))
+                .route("/v1/wallet/transfers", post(ledger::transfer))
+                .route(
+                    "/v1/video/connections",
+                    get(video::connections).post(video::create_connection),
+                )
+                .route(
+                    "/v1/video/connections/{id}",
+                    axum::routing::delete(video::revoke_connection),
+                )
+                .route("/v1/video/jobs", get(video::jobs).post(video::create_job))
+                .route("/v1/video/jobs/{id}", get(video::job)),
+            &state,
+        ))
         .layer(DefaultBodyLimit::max(16 * 1024))
         .merge(
             Router::new()
@@ -212,11 +219,15 @@ pub fn app(state: AppState, allowed_origins: Vec<HeaderValue>) -> Router {
                 .layer(DefaultBodyLimit::max(5 * 1024 * 1024))
                 .layer(middleware::from_fn(private_response)),
         )
-        .merge(plugins::routes())
-        .merge(banking::router().layer(middleware::from_fn(private_response)))
+        .merge(membership::protect(plugins::routes(), &state))
+        .merge(
+            membership::protect(banking::router(), &state)
+                .layer(middleware::from_fn(private_response)),
+        )
         .merge(payments::router().layer(middleware::from_fn(private_response)))
-        .merge(market_data::router())
-        .merge(filing_research::router())
+        .merge(membership::protect(market_data::router(), &state))
+        .merge(membership::protect(filing_research::router(), &state))
+        .merge(membership::router())
         .layer(cors)
         .with_state(state)
 }
