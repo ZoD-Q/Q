@@ -1,0 +1,183 @@
+name: Android APK
+
+# Builds a signed release APK on GitHub runners (the 2 GiB server cannot build it),
+# then publishes it as a GitHub Release asset and a workflow artifact.
+# The landing page links to /releases/latest/download/xiaoq.apk, so the asset
+# name must stay `xiaoq.apk`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      api_url:
+        description: API base URL baked into the APK
+        required: true
+        default: https://112-124-201-174.sslip.io
+      version:
+        description: Version name (defaults to package.json version)
+        required: false
+  push:
+    tags: ['apk-*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: q-android-apk
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Node 24 and JDK 17
+        run: |
+          set -euo pipefail
+          curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
+          sudo apt-get install -y --no-install-recommends nodejs openjdk-17-jdk-headless
+          node -v
+          java -version
+
+      - name: Install JavaScript dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Generate native project
+        working-directory: mobile/native
+        env:
+          EXPO_PUBLIC_API_URL: ${{ inputs.api_url }}
+        run: npx expo prebuild --platform android --no-install
+
+      # RN 0.88's gradle-plugin declares the foojay resolver, which fails to
+      # resolve on some runners. We install JDK 17 ourselves, so drop it.
+      - name: Strip unused foojay plugin
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path('mobile/node_modules/@react-native/gradle-plugin/settings.gradle.kts')
+          text = p.read_text()
+          text = re.sub(r'(?m)^.*foojay-resolver-convention.*$\n?', '', text)
+          p.write_text(text)
+          print('foojay line removed:', 'foojay' not in text)
+          PY
+
+      - name: Write Gradle plugin-resolution init script
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/q-init.gradle" <<'EOF'
+          settingsEvaluated { settings ->
+            settings.pluginManagement {
+              repositories {
+                gradlePluginPortal()
+                mavenCentral()
+                google()
+              }
+              resolutionStrategy {
+                eachPlugin {
+                  if (requested.id.id == 'org.jetbrains.kotlin.jvm') {
+                    useModule("org.jetbrains.kotlin:kotlin-gradle-plugin:${requested.version}")
+                  }
+                  if (requested.id.id == 'org.jetbrains.kotlin.android') {
+                    useModule("org.jetbrains.kotlin:kotlin-gradle-plugin:${requested.version}")
+                  }
+                }
+              }
+            }
+          }
+          EOF
+          echo "init script ready"
+
+      - name: Configure release signing
+        working-directory: mobile/native/android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.Q_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.Q_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.Q_ANDROID_KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > app/release.keystore
+          python3 - <<'PY'
+          import pathlib, re
+          p = pathlib.Path('app/build.gradle')
+          text = p.read_text()
+          signing = '''
+              release {
+                  storeFile file('release.keystore')
+                  storePassword System.getenv('KEYSTORE_PASSWORD')
+                  keyAlias System.getenv('KEY_ALIAS')
+                  keyPassword System.getenv('KEYSTORE_PASSWORD')
+              }
+          '''
+          text = text.replace('signingConfigs {', 'signingConfigs {' + signing, 1)
+          text = text.replace('signingConfig signingConfigs.debug', 'signingConfig signingConfigs.release')
+          p.write_text(text)
+          print('release signing configured')
+          PY
+
+      - name: Build release APK
+        working-directory: mobile/native/android
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.Q_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.Q_ANDROID_KEY_ALIAS }}
+          EXPO_PUBLIC_API_URL: ${{ inputs.api_url }}
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace --init-script "$RUNNER_TEMP/q-init.gradle"
+          APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
+          cp "$APK" "$GITHUB_WORKSPACE/xiaoq.apk"
+
+      - name: Verify signature
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(find "$ANDROID_HOME" -name apksigner -type f 2>/dev/null | sort | tail -1)
+          "$APKSIGNER" verify --print-certs "$GITHUB_WORKSPACE/xiaoq.apk" | head -5
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xiaoq-apk
+          path: xiaoq.apk
+          retention-days: 30
+
+      - name: Upload APK to download host
+        env:
+          KEY: ${{ secrets.Q_SSH_PRIVATE_KEY }}
+          KNOWN_HOSTS: ${{ secrets.Q_SSH_KNOWN_HOSTS }}
+          HOST: ${{ secrets.Q_SSH_HOST }}
+          USER: ${{ secrets.Q_SSH_USER }}
+          PORT: ${{ secrets.Q_SSH_PORT }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/known_hosts
+          port="${PORT:-22}"
+          scp -i ~/.ssh/id_deploy -P "$port" -o BatchMode=yes "$GITHUB_WORKSPACE/xiaoq.apk" "$USER@$HOST:/var/www/q-download/xiaoq.apk"
+          ssh -i ~/.ssh/id_deploy -p "$port" -o BatchMode=yes "$USER@$HOST" "chmod 0644 /var/www/q-download/xiaoq.apk && ls -l /var/www/q-download/xiaoq.apk"
+          echo "uploaded to download host"
+
+      - name: Publish GitHub Release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          API_URL: ${{ inputs.api_url }}
+        run: |
+          set -euo pipefail
+          VERSION=$(python3 -c "import json;print(json.load(open('mobile/native/package.json'))['version'])")
+          printf 'API: %s\nBuild: %s\n' "$API_URL" "$GITHUB_SHA" > "$RUNNER_TEMP/notes.md"
+          gh release create "apk-${VERSION}-${GITHUB_RUN_NUMBER}" "$GITHUB_WORKSPACE/xiaoq.apk" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "xiaoq-android-${VERSION}-${GITHUB_RUN_NUMBER}" \
+            --notes-file "$RUNNER_TEMP/notes.md"

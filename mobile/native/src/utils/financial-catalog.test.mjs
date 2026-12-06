@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { listings, findListings, trustedSource, reviewedOn } from '../prototype/financial-catalog/catalog.ts';
 
-test('public catalog has unique entries, traceable sources and two providers per category', () => {
+test('public catalog has unique entries, traceable sources and at least two providers per category', () => {
   assert.equal(new Set(listings.map(item => item.id)).size, listings.length);
   for (const category of ['installments', 'insurance', 'finance']) {
-    assert.equal(new Set(findListings(category, '').map(item => item.company[0])).size, 2);
+    assert.ok(new Set(findListings(category, '').map(item => item.company[0])).size >= 2, `${category} needs at least two providers`);
   }
   assert.match(reviewedOn, /^\d{4}-\d{2}-\d{2}$/);
   for (const item of listings) {

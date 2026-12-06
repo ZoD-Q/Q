@@ -5,7 +5,7 @@ export type Listing = {
   summary: Copy; eligibility: Copy; costs: Copy; risk: Copy; preparation: Copy[];
   url: string; sourceTitle: string; evidence: 'page' | 'search';
 };
-export const reviewedOn = '2026-10-19';
+export const reviewedOn = '2026-12-01';
 // Editorial snapshots of public information. No live quote, partnership or API authorization implied.
 export const listings: readonly Listing[] = [
   {
@@ -67,6 +67,56 @@ export const listings: readonly Listing[] = [
     risk: ['基金投资存在风险，七日年化收益率不是承诺收益，也不代表存款利率。', 'Funds involve risk. Seven-day annualized yield is not a guaranteed return or deposit rate.'],
     preparation: [['核对基金代码及份额类别', 'Check fund code and share class'], ['查看费用和产品资料概要', 'Read fees and the product summary'], ['确认申赎状态及到账规则', 'Check trading status and settlement rules']],
     url: 'https://www.chinaamc.com/fund/003003/index.shtml', sourceTitle: '华夏基金 · 003003基金详情', evidence: 'page',
+  },
+  {
+    id: 'thfund-000198', category: 'finance', company: ['天弘基金', 'Tianhong Asset Management'],
+    title: ['天弘余额宝货币', 'Tianhong Yu\'ebao Money Market'], kind: ['货币基金 · 000198', 'Money market fund · 000198'],
+    summary: ['官方页面提供天弘余额宝货币（000198）的基金资料、净值与公告入口。', 'The official page provides fund information, net value and announcements for 000198.'],
+    eligibility: ['通过具备基金销售资格的渠道办理，账户、适当性及申赎状态由该渠道确认。', 'Use a licensed distributor; account, suitability and trading status are confirmed there.'],
+    costs: ['管理费、托管费、销售服务费以最新产品资料为准；七日年化不是承诺收益。', 'Fees follow the latest disclosures; the seven-day annualized figure is not a guaranteed return.'],
+    risk: ['货币基金不是银行存款，不保证本金或收益；快速赎回额度与到账时间以渠道规则为准。', 'Money market funds are not deposits and do not guarantee principal or return; fast-redemption limits follow the distributor’s rules.'],
+    preparation: [['核对基金代码 000198 及份额', 'Check code 000198 and share class'], ['阅读产品资料概要与费用', 'Read the product summary and fees'], ['查看快速赎回限额', 'Check fast-redemption limits']],
+    url: 'https://www.thfund.com.cn/fund/000198.html', sourceTitle: '天弘基金 · 000198基金详情', evidence: 'page',
+  },
+  {
+    id: 'efund-110017', category: 'finance', company: ['易方达基金', 'E Fund'],
+    title: ['易方达增强回报债券A', 'E Fund Enhanced Return Bond A'], kind: ['债券基金 · 110017', 'Bond fund · 110017'],
+    summary: ['官方页面提供易方达增强回报债券A（110017）的基金资料、费率与公告入口。', 'The official page provides fund information, fees and announcements for 110017.'],
+    eligibility: ['须核对风险等级与自身承受能力，并通过具备资格的销售渠道办理。', 'Check the risk rating against your tolerance and use a licensed distributor.'],
+    costs: ['申购费、赎回费、管理费与托管费以最新费率表和渠道优惠为准。', 'Subscription, redemption, management and custody fees follow the current fee table and distributor discounts.'],
+    risk: ['债券基金持有债券等资产，净值会波动，可能亏损；不保本、不承诺收益。', 'Bond funds hold bonds and other assets; net value fluctuates and losses are possible. No principal or return guarantee.'],
+    preparation: [['阅读基金合同与招募说明书', 'Read the contract and prospectus'], ['核对风险等级与持有期', 'Check risk rating and holding period'], ['确认赎回费与到账时间', 'Confirm redemption fees and settlement']],
+    url: 'https://www.efunds.com.cn/fund/110017.shtml', sourceTitle: '易方达基金 · 110017基金详情', evidence: 'page',
+  },
+  {
+    id: 'efund-005827', category: 'finance', company: ['易方达基金', 'E Fund'],
+    title: ['易方达蓝筹精选混合A', 'E Fund Blue Chip Selected Mixed A'], kind: ['混合基金 · 005827', 'Mixed fund · 005827'],
+    summary: ['官方页面提供易方达蓝筹精选混合A（005827）的基金资料、费率与公告入口。', 'The official page provides fund information, fees and announcements for 005827.'],
+    eligibility: ['混合基金波动较大，须完成风险测评并确认与自身承受能力匹配。', 'Mixed funds are more volatile; complete the risk assessment and confirm suitability.'],
+    costs: ['申购、赎回、管理与托管费用以最新资料为准；渠道折扣会改变实际成本。', 'Fees follow the latest disclosures; distributor discounts change the effective cost.'],
+    risk: ['股票仓位使净值波动明显，可能出现较大回撤；历史业绩不代表未来。', 'Equity exposure makes net value volatile with possible drawdowns; past performance does not predict future results.'],
+    preparation: [['阅读基金合同与风险揭示', 'Read the contract and risk disclosures'], ['核对持仓风格与波动', 'Review holdings style and volatility'], ['设定持有期限与止损预期', 'Set a holding horizon and expectations']],
+    url: 'https://www.efunds.com.cn/fund/005827.shtml', sourceTitle: '易方达基金 · 005827基金详情', evidence: 'page',
+  },
+  {
+    id: 'chinaamc-000051', category: 'finance', company: ['华夏基金', 'China Asset Management'],
+    title: ['华夏沪深300ETF联接A', 'ChinaAMC CSI 300 ETF Feeder A'], kind: ['指数基金 · 000051', 'Index fund · 000051'],
+    summary: ['官方页面提供华夏沪深300ETF联接A（000051）的基金资料、跟踪标的与公告入口。', 'The official page provides fund information, tracked index and announcements for 000051.'],
+    eligibility: ['指数基金跟踪误差与费率会影响长期结果，须核对份额类别与销售渠道。', 'Tracking error and fees affect long-term results; check share class and distributor.'],
+    costs: ['管理费、托管费及申购赎回费以最新资料为准；联接基金另有目标 ETF 相关费用。', 'Management, custody and trading fees follow the latest disclosures; feeder funds also bear underlying ETF costs.'],
+    risk: ['指数下跌时基金净值同步下跌，可能长期亏损；指数收益不构成承诺。', 'Net value falls with the index and may lose money over time; index returns are not guaranteed.'],
+    preparation: [['确认跟踪指数与成分', 'Confirm the tracked index and constituents'], ['比较同类联接基金费率', 'Compare feeder-fund fees'], ['了解申赎与到账规则', 'Check trading and settlement rules']],
+    url: 'https://www.chinaamc.com/fund/000051/index.shtml', sourceTitle: '华夏基金 · 000051基金详情', evidence: 'page',
+  },
+  {
+    id: 'chinaamc-001011', category: 'finance', company: ['华夏基金', 'China Asset Management'],
+    title: ['华夏希望债券A', 'ChinaAMC Hope Bond A'], kind: ['债券基金 · 001011', 'Bond fund · 001011'],
+    summary: ['官方页面提供华夏希望债券A（001011）的基金资料、费率与公告入口。', 'The official page provides fund information, fees and announcements for 001011.'],
+    eligibility: ['债券基金同样存在净值波动，须核对风险等级与持有安排。', 'Bond funds also fluctuate; check the risk rating and holding plan.'],
+    costs: ['申购、赎回、管理与托管费用以最新资料和渠道规则为准。', 'Subscription, redemption, management and custody fees follow current disclosures and distributor rules.'],
+    risk: ['利率与信用变化会影响债券价格，净值可能下跌；不保本。', 'Rate and credit changes affect bond prices and net value may fall; principal is not guaranteed.'],
+    preparation: [['阅读招募说明书与风险揭示', 'Read the prospectus and risk disclosures'], ['核对久期与信用等级', 'Check duration and credit quality'], ['确认赎回费规则', 'Confirm redemption fee rules']],
+    url: 'https://www.chinaamc.com/fund/001011/index.shtml', sourceTitle: '华夏基金 · 001011基金详情', evidence: 'page',
   },
 ];
 
