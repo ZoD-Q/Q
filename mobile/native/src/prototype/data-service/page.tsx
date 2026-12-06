@@ -37,7 +37,7 @@ function summarize(report: MarketReport, locale: 'zh' | 'en'): { headline: strin
     return {
       headline: record ? `${record.name} · ${record.symbol}` : zh ? '快照已返回' : 'Snapshot returned',
       lines: record ? [
-        `${zh ? '参考价' : 'Reference price'}: ${record.priceUsd === null ? '—' : `$${record.priceUsd}`}${record.change24hPct === null ? '' : ` (${record.change24hPct > 0 ? '+' : ''}${record.change24hPct}%)`}`,
+        `${zh ? '参考价' : 'Reference price'}: ${record.priceUsd === null ? '—' : `$${record.priceUsd}`}${record.windowChangePct === null ? '' : ` (${record.windowChangePct > 0 ? '+' : ''}${record.windowChangePct}%${record.windowSpanHours ? ` · ${record.windowSpanHours}h` : ''})`}`,
         `${zh ? '源方更新' : 'Provider as of'}: ${record.asOf ?? '—'}`,
       ] : [],
     };
