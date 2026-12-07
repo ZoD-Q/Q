@@ -1,6 +1,6 @@
 export type AppLocale = 'zh' | 'en';
 export type AppCopy = readonly [string, string];
-export const MODULE_IDS = ['chat', 'history', 'market-data', 'insurance', 'finance', 'wallet', 'plugins', 'plugin-workbench', 'keys', 'social', 'profile'] as const;
+export const MODULE_IDS = ['chat', 'history', 'market-data', 'data-service', 'insurance', 'finance', 'wallet', 'plugins', 'plugin-workbench', 'keys', 'social', 'profile'] as const;
 export type ModuleId = typeof MODULE_IDS[number];
 const RETIRED_MODULE_TITLES = {
   installments: ['分期', 'Installments'],
@@ -28,6 +28,9 @@ export const APP_MODULES: readonly AppModule[] = [
   { id: 'market-data', title: ['金融数据', 'Financial data'], access: 'public', assistantRead: true,
     summary: ['查询 BTC/ETH/SOL 链上美元参考价、全球上市公司候选与公开财务数据、财经新闻样本；新版服务支持SEC主文件HTML片段阅读。', 'Query BTC/ETH/SOL on-chain USD references, global listing candidates, public company financials and financial news samples. Updated services support SEC primary HTML excerpts.'],
     limits: ['公开公司目录并非全球完整名录，上市状态需核实；财务数值限实际取得的 SEC 标准 XBRL，原文需独立版本协商且仅限已读取片段；不含完整研报、PDF解析或股票报价。新闻源可能限流，商用源未接通。', 'Listings need verification. SEC XBRL and negotiated HTML excerpts are partial, without full reports or stock quotes. No PDF parsing. News may be rate limited; commercial feeds are not connected.'] },
+  { id: 'data-service', title: ['数据服务', 'Data service'], access: 'sign-in', assistantRead: false,
+    summary: ['按次购买市场快照、公司公告检索与新闻样本分析，交付失败自动退回演示额度。', 'Buy market snapshots, filings lookups and news samples per use; failed deliveries refund the demo credit automatically.'],
+    limits: ['当前为本地演示账本，不接真实支付、不扣真实资金；购买记录仅保存在本次会话。', 'A local demo ledger: no real payments or funds, and orders live only in this session.'] },
   { id: 'insurance', title: ['保险', 'Insurance'], access: 'public', assistantRead: true,
     summary: ['搜索险种，比较最多三类保障方向，查看投保前问题、理赔材料参考及官方信息入口。', 'Search coverage types, compare up to three coverage purposes, and read preparation questions, claim-document guidance and official sources.'],
     limits: ['知识导航不是在售产品清单；不报价、投保、核保、收款或办理理赔，人工客服未接通。', 'An educational guide, not live products. No quotes, applications, underwriting, payments, claims handling or connected live support.'] },

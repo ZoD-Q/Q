@@ -188,6 +188,7 @@ function shellHarness() {
     './plugin-workbench/workbench': { PluginWorkbenchPage: 'PluginWorkbenchPage' }, './plugin-host/page': { PluginHostPage: 'PluginHostPage' },
     './plugin-host/core': plugins, './account/account-state': { useQAccount: () => ({ session: controller.session }) },
     './social': { useSocial: () => ({ unreadCount: 0 }) }, './market-data/page': { MarketDataPage: 'MarketDataPage' },
+    './data-service/page': { DataServicePage: 'DataServicePage' },
     './app-assistant/core': app, './app-assistant/catalog': appCatalog, '../services/session-store': { getSessionRevision: () => revision },
   });
   return { ...h, controller, called, pushes, bumpRevision() { revision++; } };

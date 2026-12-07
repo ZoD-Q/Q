@@ -3,15 +3,18 @@ import { PluginsPage } from "./plugins";
 import { WalletPage } from "./wallet";
 import { KeysPage } from "./keys";
 import { FinancialCatalogPage } from "../financial-catalog/page";
+import { WealthCenterPage } from "../wealth-center/page";
 import { InsuranceDashboard, type InsuranceEntry } from "../insurance/page";
 export function ServicePage({
   page,
   onOpenWorkbench,
   onBankTransfer,
+  onOpenDataService,
   insuranceEntry,
 }: {
   onOpenWorkbench: () => void;
   onBankTransfer: (account: BankAccount) => void;
+  onOpenDataService: () => void;
   insuranceEntry?: InsuranceEntry;
   page:
     | "plugins"
@@ -28,7 +31,7 @@ export function ServicePage({
     case "keys":
       return <KeysPage />;
     case "finance":
-      return <FinancialCatalogPage key={page} category={page} />;
+      return <WealthCenterPage onOpenDataService={onOpenDataService} />;
     case "insurance":
       return <InsuranceDashboard initialEntry={insuranceEntry} />;
   }
