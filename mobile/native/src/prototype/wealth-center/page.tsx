@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Linking, Pressable, View } from 'react-native';
 import Svg, { G, Line, Rect, Text as SvgText } from 'react-native-svg';
 import { ArrowUpRight, Eye, EyeOff, Sparkles } from 'lucide-react-native';
 import { Action, Choice, Input, Page, Row, Sheet, Tag, Type, useDesign } from '../design';
 import {
-  DEMO_NOTE, DEPOSIT_MV, DISCLAIMER, EQUITY_UNITS, FUND_MV, HOLD_COST, HOLD_MV, HOLD_PNL, holdings, marketFunds, fundCats,
+  DEMO_NOTE, DEPOSIT_MV, DISCLAIMER, FUND_MV, HOLD_COST, HOLD_MV, HOLD_PNL, holdings, marketFunds, fundCats,
   shelfItems, SIM_START_NAV, trustedExternalUrl, savingsGoal, marketMood, featuredProducts,
   type Copy, type FeaturedProduct, type MarketFund, type ShelfItem, type ShelfRiskGroup, type WealthHolding,
 } from './catalog';
 import {
-  filterFunds, filterShelf, nextCandle, predictCandles, RISK_LABEL, seedCandles, sliceWindow, todayPct, todayPnl, windowBounds, type Candle,
+  filterFunds, filterShelf, nextCandle, predictCandles, RISK_LABEL, seedCandles, sliceWindow, todayPct, todayPnl, type Candle,
 } from './core';
 import {
   insuranceTypes, groups as insuranceGroups, groupInsurers, trustedOutboundUrl as trustedInsuranceOutbound,
@@ -38,13 +38,23 @@ const HISTORY_COUNT = 40;
 const UP_RED = '#c73a3a', DOWN_GREEN = '#1e8a5e';
 const money = (value: number) => `¥${value.toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const clock = () => new Date().toTimeString().slice(0, 8);
+/** Deterministic RNG so memoised forecasts do not depend on Math.random. */
+function seededRng(seed: string): () => number {
+  let hash = 2166136261;
+  for (let index = 0; index < seed.length; index += 1) hash = Math.imul(hash ^ seed.charCodeAt(index), 16777619);
+  let state = hash >>> 0;
+  return () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 4294967296; };
+}
 
 function CandleChart({ candles, price, count = HISTORY_COUNT, horizon = 0, chartKey = '' }: { candles: Candle[]; price: number; count?: number; horizon?: number; chartKey?: string }) {
   const [selected, setSelected] = useState<number | null>(null);
-  useEffect(() => { setSelected(null); }, [count, horizon, chartKey]);
   const { text } = useDesign();
   const history = sliceWindow(candles, count);
-  const predicted = useMemo(() => predictCandles(price, horizon, Math.random), [price.toFixed(6), horizon]);
+  const priceKey = price.toFixed(6);
+  const predicted = useMemo(
+    () => predictCandles(price, horizon, seededRng(`${chartKey}:${priceKey}:${horizon}:${count}`)),
+    [price, priceKey, horizon, count, chartKey],
+  );
   const all = [...history, ...predicted];
   let min = Infinity, max = -Infinity, maxVol = 0;
   for (const candle of all) { if (candle.l < min) min = candle.l; if (candle.h > max) max = candle.h; if (candle.vol > maxVol) maxVol = candle.vol; }
@@ -113,36 +123,32 @@ function CandleChart({ candles, price, count = HISTORY_COUNT, horizon = 0, chart
 export function WealthCenterPage({ onOpenDataService, onOpenChat }: { onOpenDataService?: () => void; onOpenChat?: () => void }) {
   const { text, colors } = useDesign();
   const [page, setPage] = useState<PageKey>('overview');
-  const initMarket = () => {
+  const [market, setMarket] = useState(() => {
     const seeded = seedCandles(120, SIM_START_NAV);
     return { candles: seeded.candles, price: seeded.price, dayOpen: seeded.candles[Math.max(0, seeded.candles.length - 30)].o };
-  };
-  const market = useRef<ReturnType<typeof initMarket> | null>(null);
-  if (!market.current) market.current = initMarket();
-  const [, setTick] = useState(0);
+  });
+  const [detailMarkets, setDetailMarkets] = useState<Record<string, { candles: Candle[]; price: number }>>({});
+  const [detail, setDetail] = useState<FeaturedProduct | null>(null);
   useEffect(() => {
     const timer = setInterval(() => {
-      const state = market.current!;
-      const step = nextCandle(state.price);
-      state.candles.push(step.candle);
-      if (state.candles.length > 160) state.candles.shift();
-      state.price = step.price;
-      const active = detailRef.current;
-      if (active) {
-        const series = detailMarket.current[active.name];
-        if (series) {
-          const detailStep = nextCandle(series.price);
-          series.candles.push(detailStep.candle);
-          if (series.candles.length > 120) series.candles.shift();
-          series.price = detailStep.price;
-        }
-      }
-      setTick(value => value + 1);
+      setMarket(state => {
+        const step = nextCandle(state.price);
+        const candles = state.candles.length > 160 ? [...state.candles.slice(1), step.candle] : [...state.candles, step.candle];
+        return { ...state, candles, price: step.price };
+      });
+      setDetailMarkets(current => {
+        const active = detail;
+        const series = active ? current[active.name] : undefined;
+        if (!active || !series) return current;
+        const detailStep = nextCandle(series.price);
+        const candles = series.candles.length > 120 ? [...series.candles.slice(1), detailStep.candle] : [...series.candles, detailStep.candle];
+        return { ...current, [active.name]: { candles, price: detailStep.price } };
+      });
     }, 1600);
     return () => clearInterval(timer);
-  }, []);
-  const price = market.current!.price;
-  const dayOpen = market.current!.dayOpen;
+  }, [detail]);
+  const price = market.price;
+  const dayOpen = market.dayOpen;
   const pct = todayPct(price, dayOpen);
   const pnl = todayPnl(price, dayOpen);
   const totalNow = HOLD_MV + pnl;
@@ -158,15 +164,12 @@ export function WealthCenterPage({ onOpenDataService, onOpenChat }: { onOpenData
   const [switches, setSwitches] = useState({ advisory: true, market: true, usage: false });
   const [hideAssets, setHideAssets] = useState(false);
   const [chartHorizon, setChartHorizon] = useState(20);
-  const [detail, setDetail] = useState<FeaturedProduct | null>(null);
-  const detailRef = useRef<FeaturedProduct | null>(null);
-  detailRef.current = detail;
-  const detailMarket = useRef<Record<string, { candles: Candle[]; price: number }>>({});
   const openDetail = (item: FeaturedProduct) => {
-    if (!detailMarket.current[item.name]) {
+    setDetailMarkets(current => {
+      if (current[item.name]) return current;
       const seeded = seedCandles(40, item.simStart ?? SIM_START_NAV);
-      detailMarket.current[item.name] = { candles: seeded.candles, price: seeded.price };
-    }
+      return { ...current, [item.name]: { candles: seeded.candles, price: seeded.price } };
+    });
     setDetail(item);
   };
   const allowedUrls = useMemo(() => [
@@ -210,7 +213,8 @@ export function WealthCenterPage({ onOpenDataService, onOpenChat }: { onOpenData
   const ask = (question: string) => { if (question.trim()) setAiLog(current => [...current, [question.trim(), aiAnswer(question.trim())] as [string, string]].slice(-8)); };
 
   const chartHorizonTitle = chartHorizons.find(item => item.horizon === chartHorizon)!.title;
-  const predCandles = useMemo(() => predictCandles(price, chartHorizon, Math.random), [price.toFixed(6), chartHorizon]);
+  const priceKey = price.toFixed(6);
+  const predCandles = useMemo(() => predictCandles(price, chartHorizon, seededRng(`pred:${priceKey}:${chartHorizon}`)), [price, priceKey, chartHorizon]);
   const predEnd = predCandles[predCandles.length - 1].c;
   const predChange = (predEnd / price - 1) * 100;
   const quickEntries: { key: string; icon: string; title: Copy; onPress: () => void }[] = [
@@ -244,7 +248,7 @@ export function WealthCenterPage({ onOpenDataService, onOpenChat }: { onOpenData
   );
   const detailView = () => {
     const item = detail!;
-    const series = detailMarket.current[item.name];
+    const series = detailMarkets[item.name];
     const detailPrice = series?.price ?? item.simStart ?? SIM_START_NAV;
     const detailCandles = series?.candles ?? [];
     const window = sliceWindow(detailCandles, 30);
@@ -265,7 +269,7 @@ export function WealthCenterPage({ onOpenDataService, onOpenChat }: { onOpenData
           <Type weight="600" size={14}>{text('净值走势 · 实时（模拟）', 'NAV candles · live (demo)')}</Type>
           <Type size={10} muted>{clock()}</Type>
         </View>
-        <CandleChart candles={detailCandles} price={detailPrice} count={30} chartKey={item.name} />
+        <CandleChart key={item.name} candles={detailCandles} price={detailPrice} count={30} chartKey={item.name} />
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 18 }}>
           <View><Type size={11} muted>{text('当前净值', 'NAV')}</Type><Type selectable weight="600">{detailPrice.toFixed(4)}</Type></View>
           <View><Type size={11} muted>{text('区间涨跌', 'Period change')}</Type><Type selectable weight="600" style={{ color: detailChange >= 0 ? UP_RED : DOWN_GREEN }}>{detailChange >= 0 ? '+' : ''}{detailChange.toFixed(2)}%</Type></View>
@@ -315,7 +319,7 @@ export function WealthCenterPage({ onOpenDataService, onOpenChat }: { onOpenData
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
         {chartHorizons.map(item => <Choice key={item.id} label={text(item.title[0], item.title[1])} selected={chartHorizon === item.horizon} onPress={() => setChartHorizon(item.horizon)} />)}
       </View>
-      <CandleChart candles={market.current!.candles} price={price} count={HISTORY_COUNT} horizon={chartHorizon} chartKey={`ov-${chartHorizon}`} />
+      <CandleChart key={`ov-${chartHorizon}`} candles={market.candles} price={price} count={HISTORY_COUNT} horizon={chartHorizon} chartKey={`ov-${chartHorizon}`} />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 18 }}>
         <View><Type size={11} muted>{text('当前净值', 'NAV')}</Type><Type selectable weight="600">{price.toFixed(4)}</Type></View>
         <View><Type size={11} muted>{text('今日涨跌', 'Change today')}</Type><Type selectable weight="600" style={{ color: pct >= 0 ? UP_RED : DOWN_GREEN }}>{pct >= 0 ? '+' : ''}{pct.toFixed(2)}%</Type></View>
@@ -366,7 +370,7 @@ export function WealthCenterPage({ onOpenDataService, onOpenChat }: { onOpenData
         <Type size={10} muted>{clock()}</Type>
       </View>
       <Type size={11} muted selectable>{text('标的：持仓中的基金部分（易方达 000009 · 华夏 003003 · 稳健短债示例 · 均衡混合示例，约 ¥105,990）· 模拟行情 · 每根约 1 分钟 · 虚线 = 当前净值', 'Underlying: the fund part of your holdings (E Fund 000009, ChinaAMC 003003 and demo entries, about ¥105,990). Simulated ticks, one candle ≈ 1 minute; dashed line = current NAV.')}</Type>
-      <CandleChart candles={market.current!.candles} price={price} count={HISTORY_COUNT} horizon={chartHorizon} chartKey={`perf-${chartHorizon}`} />
+      <CandleChart key={`perf-${chartHorizon}`} candles={market.candles} price={price} count={HISTORY_COUNT} horizon={chartHorizon} chartKey={`perf-${chartHorizon}`} />
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 20 }}>
         <View><Type size={11} muted>{text('当前净值', 'Current NAV')}</Type><Type selectable weight="600">{price.toFixed(4)}</Type></View>
         <View><Type size={11} muted>{text('今日涨跌', "Today's change")}</Type><Type selectable weight="600" color={pct >= 0 ? colors.ink : colors.danger}>{pct >= 0 ? '+' : ''}{pct.toFixed(2)}%</Type></View>
