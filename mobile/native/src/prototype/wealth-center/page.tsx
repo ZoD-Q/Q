@@ -11,6 +11,7 @@ import {
 import {
   filterFunds, filterShelf, nextCandle, predictCandles, RISK_LABEL, seedCandles, sliceWindow, todayPct, todayPnl, type Candle,
 } from './core';
+import { listings as catalogListings, type Listing } from '../financial-catalog/catalog';
 import {
   insuranceTypes, groups as insuranceGroups, groupInsurers, trustedOutboundUrl as trustedInsuranceOutbound,
   regClasses, regSubLabels, formTags, sources as insuranceSources,
@@ -129,6 +130,7 @@ export function WealthCenterPage({ onOpenDataService, onOpenChat }: { onOpenData
   });
   const [detailMarkets, setDetailMarkets] = useState<Record<string, { candles: Candle[]; price: number }>>({});
   const [detail, setDetail] = useState<FeaturedProduct | null>(null);
+  const [catalogItem, setCatalogItem] = useState<Listing | null>(null);
   useEffect(() => {
     const timer = setInterval(() => {
       setMarket(state => {
@@ -178,7 +180,9 @@ export function WealthCenterPage({ onOpenDataService, onOpenChat }: { onOpenData
     ...featuredProducts.map(item => item.official).filter((url): url is string => Boolean(url)),
     ...insuranceSources.map(source => source.url),
     ...Object.values(groupInsurers).flat().map(ref => ref.url),
+    ...catalogListings.map(item => item.url),
   ], []);
+  const financeCatalog = useMemo(() => catalogListings.filter(item => item.category === 'finance'), []);
   const openOutbound = async () => {
     if (!outbound || !(trustedExternalUrl(outbound.url, allowedUrls) || trustedInsuranceOutbound(outbound.url))) { setLinkError(true); return; }
     try { await Linking.openURL(outbound.url); setOutbound(null); }
@@ -425,6 +429,20 @@ export function WealthCenterPage({ onOpenDataService, onOpenChat }: { onOpenData
       <Action kind="ghost" icon={ArrowUpRight} label={text('官方申购入口', 'Official subscription entry')} onPress={() => gotoOutbound(fund.org, `https://${fund.host}`)} />
     </View>)}
     <Type size={12} muted>{text('开户、申购与赎回在基金管理人官方直销渠道或持牌销售机构完成；小Q不代销基金、不代收款。基金投资有风险，历史业绩不代表未来表现。', 'Subscriptions happen via the manager or licensed distributors; Q does not distribute funds or collect payments. Funds involve risk; past performance does not predict future results.')}</Type>
+    <View style={{ gap: 10, paddingTop: 8 }}>
+      <Type size={15} weight="600">{text('公开基金目录 · 4 大类', 'Public fund catalogue · 4 categories')}</Type>
+      <Type size={12} muted>{text('按官方公开页面整理的条目，可查看办理条件、费用说明与风险提示；不构成推荐。', 'Entries curated from official pages with eligibility, costs and risks; not recommendations.')}</Type>
+      {financeCatalog.map(item => (
+        <Pressable key={item.id} accessibilityRole="button" onPress={() => setCatalogItem(item)} style={({ pressed }) => ({ gap: 5, padding: 14, borderRadius: 14, borderWidth: 1, borderColor: colors.line, opacity: pressed ? 0.7 : 1 })}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <Type weight="600" size={14}>{text(item.title[0], item.title[1])}</Type>
+            <ArrowUpRight size={15} color={colors.muted} />
+          </View>
+          <Type size={12} muted>{text(item.company[0], item.company[1])} · {text(item.kind[0], item.kind[1])}</Type>
+        </Pressable>
+      ))}
+      <Type size={12} muted>{text(`${financeCatalog.length} 条 · 资料整理于 2026-12-01`, `${financeCatalog.length} entries · reviewed 2026-12-01`)}</Type>
+    </View>
   </>;
   const ai = () => <>
     <View style={{ gap: 10 }}>
@@ -545,6 +563,22 @@ export function WealthCenterPage({ onOpenDataService, onOpenChat }: { onOpenData
       {tabs.map(tab => <Choice key={tab.id} label={text(tab.title[0], tab.title[1])} selected={page === tab.id && !detail} onPress={() => { setDetail(null); setPage(tab.id); }} />)}
     </View>
     {detail ? detailView() : views[page]()}
+    <Sheet visible={!!catalogItem} title={catalogItem ? text(catalogItem.title[0], catalogItem.title[1]) : ''} onClose={() => setCatalogItem(null)}>
+      {catalogItem ? <>
+        <Type size={13} muted>{text(catalogItem.company[0], catalogItem.company[1])} · {text(catalogItem.kind[0], catalogItem.kind[1])}</Type>
+        <Type>{text(catalogItem.summary[0], catalogItem.summary[1])}</Type>
+        <Type size={13} weight="600">{text('办理条件', 'Eligibility')}</Type>
+        <Type size={13} muted>{text(catalogItem.eligibility[0], catalogItem.eligibility[1])}</Type>
+        <Type size={13} weight="600">{text('费用与价格', 'Costs and pricing')}</Type>
+        <Type size={13} muted>{text(catalogItem.costs[0], catalogItem.costs[1])}</Type>
+        <Type size={13} weight="600">{text('风险提示', 'Risks')}</Type>
+        <Type size={13} muted>{text(catalogItem.risk[0], catalogItem.risk[1])}</Type>
+        <Type size={13} weight="600">{text('办理前准备', 'Before you apply')}</Type>
+        {catalogItem.preparation.map((step, index) => <Type key={index} size={13} muted>· {text(step[0], step[1])}</Type>)}
+        <Action icon={ArrowUpRight} label={text('前往官方页面', 'Open official page')}
+          onPress={() => gotoOutbound(text(catalogItem.title[0], catalogItem.title[1]), catalogItem.url)} />
+      </> : null}
+    </Sheet>
     <Sheet visible={!!outbound} title={text('前往官方网站', 'Visit official website')} onClose={() => setOutbound(null)}>
       {outbound ? <>
         <Type>{text('即将离开小Q，打开以下官方页面：', 'You are leaving Q for this official page:')}</Type>
