@@ -149,25 +149,6 @@ jobs:
           path: xiaoq.apk
           retention-days: 30
 
-      - name: Upload APK to download host
-        env:
-          KEY: ${{ secrets.Q_SSH_PRIVATE_KEY }}
-          KNOWN_HOSTS: ${{ secrets.Q_SSH_KNOWN_HOSTS }}
-          HOST: ${{ secrets.Q_SSH_HOST }}
-          USER: ${{ secrets.Q_SSH_USER }}
-          PORT: ${{ secrets.Q_SSH_PORT }}
-        run: |
-          set -euo pipefail
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$KEY" > ~/.ssh/id_deploy
-          chmod 600 ~/.ssh/id_deploy
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 600 ~/.ssh/known_hosts
-          port="${PORT:-22}"
-          scp -i ~/.ssh/id_deploy -P "$port" -o BatchMode=yes "$GITHUB_WORKSPACE/xiaoq.apk" "$USER@$HOST:/var/www/q-download/xiaoq.apk"
-          ssh -i ~/.ssh/id_deploy -p "$port" -o BatchMode=yes "$USER@$HOST" "chmod 0644 /var/www/q-download/xiaoq.apk && ls -l /var/www/q-download/xiaoq.apk"
-          echo "uploaded to download host"
-
       - name: Publish GitHub Release
         continue-on-error: true
         env:
