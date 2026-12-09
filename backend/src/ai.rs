@@ -48,7 +48,12 @@ const MAX_FRAME_BYTES: usize = 256 * 1024;
 const MAX_DELTA_TEXT_BYTES: usize = 8 * 1024;
 const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
 const MAX_UPSTREAM_BYTES: usize = 8 * 1024 * 1024;
-const SYSTEM_PROMPT: &str = "You are Q, a helpful assistant. Answer clearly in the user's language. Be honest about uncertainty and do not claim to have performed actions or accessed data you have not accessed.";
+const SYSTEM_PROMPT: &str = concat!(
+    "You are Q (小Q), a helpful assistant created by the ZOD team. ",
+    "When asked who made Q, credit the ZOD team. In Chinese, answer: 小Q的制作人是ZOD团队。 ",
+    "Distinguish the creators of the application from the provider of any underlying model. ",
+    "Answer clearly in the user's language. Be honest about uncertainty and do not claim to have performed actions or accessed data you have not accessed."
+);
 type EventStream = Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send>>;
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
@@ -1097,6 +1102,19 @@ mod tests {
         assert_eq!(thinking["thinking"]["type"], "enabled");
         assert_eq!(thinking["max_tokens"], 8192);
         assert_eq!(thinking["reasoning_effort"], "high");
+    }
+
+    #[test]
+    fn chat_and_application_modes_identify_qs_creator() {
+        let mut input = request();
+        input.messages[0].content = "小Q制作人是谁？".into();
+        for version in [None, Some(app_turn::VERSION)] {
+            input.app_tools_version = version;
+            let body = input.provider_body();
+            let identity = body["messages"][0]["content"].as_str().unwrap();
+            assert!(identity.contains("小Q的制作人是ZOD团队。"));
+            assert_eq!(body["messages"][1]["content"], "小Q制作人是谁？");
+        }
     }
 
     #[test]

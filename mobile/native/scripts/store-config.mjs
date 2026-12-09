@@ -18,6 +18,9 @@ for (const [address, prefix] of [
 
 const localSuffixes = ['localhost', 'local', 'internal', 'lan', 'home', 'home.arpa', 'localdomain', 'test', 'invalid', 'example', 'onion'];
 
+/** @param {Record<string, string | undefined>} env */
+const isStoreBuild = (env) => env.Q_STORE_BUILD === '1' || ['production', 'testflight'].includes(env.EAS_BUILD_PROFILE ?? '');
+
 /**
  * Checks configuration syntax only; DNS, certificate and service readiness need separate release verification.
  * @param {unknown} value
@@ -44,7 +47,7 @@ export function assertStoreApiConfig(env) {
     throw new Error('Q_LOCAL_API_TEST must be 0 or 1.');
   }
   const localTest = env.Q_LOCAL_API_TEST === '1';
-  const storeBuild = env.Q_STORE_BUILD === '1' || ['production', 'testflight'].includes(env.EAS_BUILD_PROFILE ?? '');
+  const storeBuild = isStoreBuild(env);
   const platform = (env.PLATFORM_NAME ?? '').toLowerCase();
   const nativeAppleBuild = ['iphoneos', 'iphonesimulator'].includes(platform);
   if (localTest && storeBuild) {
@@ -65,7 +68,7 @@ export function assertStoreApiConfig(env) {
  * The variant is build configuration, never a runtime fallback to another server.
  * @param {Record<string, string | undefined>} env
  * @param {{iosBundleIdentifier?: string, androidPackage?: string}} identity
- * @returns {{localTest: boolean, apiEnvironment: 'public' | 'local-test', configuredApiOrigin: string | null, iosBundleIdentifier: string | undefined, androidPackage: string | undefined}}
+ * @returns {{localTest: boolean, storeBuild: boolean, apiEnvironment: 'public' | 'local-test', configuredApiOrigin: string | null, iosBundleIdentifier: string | undefined, androidPackage: string | undefined}}
  */
 export function resolveBuildVariant(env, identity) {
   assertStoreApiConfig(env);
@@ -89,5 +92,5 @@ export function resolveBuildVariant(env, identity) {
       configuredApiOrigin = url.origin;
     }
   } catch { /* Invalid explicit development URLs never fall back to a different server. */ }
-  return { localTest, apiEnvironment: localTest ? 'local-test' : 'public', configuredApiOrigin, iosBundleIdentifier, androidPackage };
+  return { localTest, storeBuild: isStoreBuild(env), apiEnvironment: localTest ? 'local-test' : 'public', configuredApiOrigin, iosBundleIdentifier, androidPackage };
 }
