@@ -18,6 +18,7 @@ export default function appConfig({ config }: ConfigContext) {
     extra: {
       ...config.extra,
       apiEnvironment: variant.apiEnvironment,
+      androidAlipayCheckout: !variant.storeBuild,
       ...(variant.configuredApiOrigin ? { configuredApiOrigin: variant.configuredApiOrigin } : {}),
     },
   };

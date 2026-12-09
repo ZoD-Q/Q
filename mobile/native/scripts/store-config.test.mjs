@@ -158,12 +158,12 @@ test('runtime and build metadata share one stable default without replacing expl
   for (const value of [' ', 'invalid-target', 'http://localhost']) assert.equal(resolveApiUrl(value), value);
 });
 
-test('Expo config applies the fixture name and identity without changing the public app', () => {
-  for (const localTest of [false, true]) {
+test('Expo config applies the local test identity and restricts Android checkout to direct builds', () => {
+  for (const [localTest, storeBuild] of [[false, false], [true, false], [false, true]]) {
     const result = spawnSync(process.execPath, ['../node_modules/expo/bin/cli', 'config', '--type', 'public', '--json'], {
       cwd: fileURLToPath(new URL('../', import.meta.url)),
       encoding: 'utf8',
-      env: { ...process.env, EXPO_NO_DOTENV: '1', Q_STORE_BUILD: '0', EAS_BUILD_PROFILE: 'development',
+      env: { ...process.env, EXPO_NO_DOTENV: '1', Q_STORE_BUILD: storeBuild ? '1' : '0', EAS_BUILD_PROFILE: 'development',
         CONFIGURATION: '', PLATFORM_NAME: '', PRODUCT_BUNDLE_IDENTIFIER: '', Q_LOCAL_API_TEST: localTest ? '1' : '0',
         EXPO_PUBLIC_API_URL: localTest ? 'http://127.0.0.1:57637' : '' },
     });
@@ -174,6 +174,7 @@ test('Expo config applies the fixture name and identity without changing the pub
     assert.equal(config.android.package, identity.androidPackage + (localTest ? '.localtest' : ''));
     assert.equal(config.scheme, localTest ? 'xiaoq-localtest' : 'xiaoq');
     assert.equal(config.extra.apiEnvironment, localTest ? 'local-test' : 'public');
+    assert.equal(config.extra.androidAlipayCheckout, !storeBuild);
     assert.equal(config.extra.configuredApiOrigin, localTest ? 'http://127.0.0.1:57637' : DEFAULT_API_URL);
   }
 });

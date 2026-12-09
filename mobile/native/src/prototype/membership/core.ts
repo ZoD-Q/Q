@@ -1,7 +1,7 @@
 import type { components } from '../../../../shared/src/generated';
 import { WorkbenchError } from '../api-workbench/core';
 
-type MembershipOrder = components['schemas']['MembershipOrder'];
+export type MembershipOrder = components['schemas']['MembershipOrder'];
 type MembershipPlan = components['schemas']['MembershipPlan'];
 type MembershipPlanId = components['schemas']['MembershipPlanId'];
 export type MembershipStatus = components['schemas']['MembershipStatus'];
