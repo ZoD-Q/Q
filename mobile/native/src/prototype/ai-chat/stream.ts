@@ -26,7 +26,7 @@ export type ChatEvent =
   | ({ type: "app_tool" } & AppCommand)
   | { type: "done"; model: Model; finish_reason: FinishReason; usage?: Usage };
 export type AppToolContext = AppCommand & { result: string };
-export type ChatRequest = { model: string; thinking: boolean; messages: { role: "user" | "assistant"; content: string }[]; plugin_connection_id?: string; tool_invocation_ids?: string[]; automatic_readonly_tools?: boolean; app_tools_version?: 1; company_research_version?: 1; filing_research_version?: 1; app_context?: AppToolContext[]; app_final_only?: boolean };
+export type ChatRequest = { model: string; thinking: boolean; messages: { role: "user" | "assistant"; content: string }[]; conversation_id?: string; turn_id?: string; plugin_connection_id?: string; tool_invocation_ids?: string[]; automatic_readonly_tools?: boolean; app_tools_version?: 1; company_research_version?: 1; filing_research_version?: 1; app_context?: AppToolContext[]; app_final_only?: boolean };
 export type StreamChatOptions = {
   baseUrl: string;
   token: string;
@@ -52,7 +52,7 @@ function textLength(value: unknown, max: number): number | null {
   return length;
 }
 
-export function decodeAiStatus(value: unknown): { configured: boolean; models: { id: Model; name: string }[]; automatic_readonly_tools?: boolean; app_tools_version?: 1; company_research_version?: 1; filing_research_version?: 1; recommendations_version?: 1 } {
+export function decodeAiStatus(value: unknown): { configured: boolean; models: { id: Model; name: string }[]; automatic_readonly_tools?: boolean; app_tools_version?: 1; company_research_version?: 1; filing_research_version?: 1; recommendations_version?: 1; membership_enabled?: boolean } {
   if (!record(value) || typeof value.configured !== "boolean" || !Array.isArray(value.models) || value.models.length > MODELS.length) return invalidResponse();
   const ids = new Set<string>();
   const models = value.models.map(item => {
@@ -65,7 +65,10 @@ export function decodeAiStatus(value: unknown): { configured: boolean; models: {
   if (value.company_research_version !== undefined && (value.company_research_version !== 1 || value.app_tools_version !== 1)) return invalidResponse();
   if (value.filing_research_version !== undefined && (value.filing_research_version !== 1 || value.app_tools_version !== 1)) return invalidResponse();
   if (value.recommendations_version !== undefined && (!Number.isSafeInteger(value.recommendations_version) || Number(value.recommendations_version) < 0)) return invalidResponse();
-  return { configured: value.configured, models, ...(value.recommendations_version === 1 ? { recommendations_version: 1 as const } : {}), ...(value.company_research_version === 1 ? { company_research_version: 1 as const } : {}), ...(value.filing_research_version === 1 ? { filing_research_version: 1 as const } : {}), ...(value.app_tools_version === 1 ? { app_tools_version: 1 as const } : {}), ...(value.automatic_readonly_tools === undefined ? {} : { automatic_readonly_tools: value.automatic_readonly_tools }) };
+  if (value.membership_enabled !== undefined && typeof value.membership_enabled !== 'boolean') return invalidResponse();
+  return { configured: value.configured, models,
+    ...(value.membership_enabled === undefined ? {} : { membership_enabled: value.membership_enabled }),
+    ...(value.recommendations_version === 1 ? { recommendations_version: 1 as const } : {}), ...(value.company_research_version === 1 ? { company_research_version: 1 as const } : {}), ...(value.filing_research_version === 1 ? { filing_research_version: 1 as const } : {}), ...(value.app_tools_version === 1 ? { app_tools_version: 1 as const } : {}), ...(value.automatic_readonly_tools === undefined ? {} : { automatic_readonly_tools: value.automatic_readonly_tools }) };
 }
 
 function validateRequest(value: ChatRequest): ChatRequest {
@@ -78,6 +81,8 @@ function validateRequest(value: ChatRequest): ChatRequest {
     return { role: message.role, content: message.content };
   });
   if (messages[messages.length - 1].role !== "user") throw new ChatError("VALIDATION_ERROR");
+  if ((value.conversation_id !== undefined || value.turn_id !== undefined)
+    && (!uuid(value.conversation_id) || !uuid(value.turn_id))) throw new ChatError('VALIDATION_ERROR');
   if (value.plugin_connection_id !== undefined && (!uuid(value.plugin_connection_id) || value.thinking)) throw new ChatError('VALIDATION_ERROR');
   if (value.tool_invocation_ids !== undefined && (!value.plugin_connection_id || !Array.isArray(value.tool_invocation_ids) || value.tool_invocation_ids.length > 8 || !value.tool_invocation_ids.every(uuid) || new Set(value.tool_invocation_ids).size !== value.tool_invocation_ids.length)) throw new ChatError('VALIDATION_ERROR');
   if (value.automatic_readonly_tools !== undefined && (typeof value.automatic_readonly_tools !== 'boolean' || (value.automatic_readonly_tools && !value.plugin_connection_id))) throw new ChatError('VALIDATION_ERROR');
@@ -99,7 +104,9 @@ function validateRequest(value: ChatRequest): ChatRequest {
     });
   }
   if (value.app_final_only !== undefined && (typeof value.app_final_only !== 'boolean' || value.app_tools_version !== 1 || (value.app_final_only && !appContext?.length))) throw new ChatError('VALIDATION_ERROR');
-  return { model: value.model, thinking: value.thinking, messages, ...(value.company_research_version === 1 ? { company_research_version: 1 as const } : {}), ...(value.filing_research_version === 1 ? { filing_research_version: 1 as const } : {}), ...(value.app_final_only === undefined ? {} : { app_final_only: value.app_final_only }), ...(value.app_tools_version === 1 ? { app_tools_version: 1 as const, app_context: appContext ?? [] } : {}), ...(value.plugin_connection_id ? { plugin_connection_id: value.plugin_connection_id, tool_invocation_ids: value.tool_invocation_ids ?? [] } : {}), ...(value.automatic_readonly_tools === undefined ? {} : { automatic_readonly_tools: value.automatic_readonly_tools }) };
+  return { model: value.model, thinking: value.thinking, messages,
+    ...(value.conversation_id ? { conversation_id: value.conversation_id, turn_id: value.turn_id } : {}),
+    ...(value.company_research_version === 1 ? { company_research_version: 1 as const } : {}), ...(value.filing_research_version === 1 ? { filing_research_version: 1 as const } : {}), ...(value.app_final_only === undefined ? {} : { app_final_only: value.app_final_only }), ...(value.app_tools_version === 1 ? { app_tools_version: 1 as const, app_context: appContext ?? [] } : {}), ...(value.plugin_connection_id ? { plugin_connection_id: value.plugin_connection_id, tool_invocation_ids: value.tool_invocation_ids ?? [] } : {}), ...(value.automatic_readonly_tools === undefined ? {} : { automatic_readonly_tools: value.automatic_readonly_tools }) };
 }
 
 const MAX_REQUEST_BYTES = 128 * 1024;

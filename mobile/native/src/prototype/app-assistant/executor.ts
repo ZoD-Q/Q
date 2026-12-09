@@ -69,7 +69,7 @@ function marketSummary(report: Parameters<typeof buildResearchDraft>[0], locale:
 }
 
 /** Only local public catalog reads and fixed-source market reads. No account API or navigation. */
-export async function executeAppCommand(value: AppCommand, locale: 'zh' | 'en', options: { signal: AbortSignal; transport: typeof fetch }): Promise<AppReadResult> {
+export async function executeAppCommand(value: AppCommand, locale: 'zh' | 'en', options: { signal: AbortSignal; transport: typeof fetch; token?: string }): Promise<AppReadResult> {
   const command = validateAppCommand(value);
   if (options.signal.aborted) throw new Error('CANCELLED');
   if (command.name === 'company_filings' || command.name === 'company_filing') {
@@ -114,7 +114,7 @@ export async function executeAppCommand(value: AppCommand, locale: 'zh' | 'en', 
     };
   }
   const session = new MarketDataSession(command.arguments, {
-    request: (query, signal) => requestMarketReport(query, { signal, transport: options.transport }),
+    request: (query, signal) => requestMarketReport(query, { signal, transport: options.transport, token: options.token }),
     onChange: () => {}, isCurrent: () => !options.signal.aborted, memory: publicMemory,
   });
   const abort = () => session.cancel(false);

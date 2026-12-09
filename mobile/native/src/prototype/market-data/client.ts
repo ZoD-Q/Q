@@ -13,6 +13,7 @@ export type MarketRequestOptions = {
   signal?: AbortSignal;
   platform?: string;
   apiBaseUrl?: string;
+  token?: string;
 };
 
 function retryAfter(value: string | null): number | null {
@@ -75,7 +76,7 @@ async function readJsonResponse(response: Response, controller: AbortController,
   try { return JSON.parse(body); } catch { throw new MarketDataError('invalid_data'); }
 }
 
-/** One anonymous fixed-source read request. No account, credential, storage or retry access. */
+/** Fixed-source reads. A Q token is used only for Q's own news API. */
 export async function requestMarketReport(query: MarketQuery, options: MarketRequestOptions): Promise<MarketReport> {
   let valid: MarketQuery;
   try { valid = validateMarketQuery(query); }
@@ -88,6 +89,7 @@ export async function requestMarketReport(query: MarketQuery, options: MarketReq
     try {
       const url = new URL(base);
       if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error('invalid origin');
+      if (options.token && url.protocol !== 'https:' && !['127.0.0.1', 'localhost', '[::1]', '10.0.2.2'].includes(url.hostname)) throw new Error('insecure API origin');
       requestUrl = `${base}/v1/market-data/news?${new URLSearchParams({ topic: valid.topic })}`;
     } catch { throw new MarketDataError('news_service_unavailable'); }
   }
@@ -146,6 +148,7 @@ export async function requestMarketReport(query: MarketQuery, options: MarketReq
       }
     }
     const headers: Record<string, string> = { Accept: 'application/json' };
+    if (news && options.token) headers.Authorization = `Bearer ${options.token}`;
     if (source.id === 'sec') headers['User-Agent'] = 'Q-Public-Research/0.1 (+https://q.kaicloudpay.com)';
     // Browser fetch must not receive the options object as its `this` value.
     const transport = options.transport;

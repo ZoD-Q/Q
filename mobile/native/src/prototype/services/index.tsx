@@ -14,6 +14,7 @@ export function ServicePage({
   active?: boolean;
   onOpenWorkbench: () => void;
   onBankTransfer: (account: BankAccount) => void;
+  onOpenDataService?: () => void;
   onAnalyze?: (draft: string, conversationId?: string, signal?: AbortSignal) => Promise<boolean>;
   insuranceEntry?: InsuranceEntry;
   page:

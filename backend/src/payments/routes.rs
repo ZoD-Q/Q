@@ -172,6 +172,8 @@ pub async fn quote(
     ApiJson(request): ApiJson<QuoteRequest>,
 ) -> ApiResult<Json<Quote>> {
     state.limit_auth(format!("payment-quote:{}", auth.user_id), 30)?;
+    crate::membership::refresh_access(&state, auth.user_id).await?;
+    crate::membership::require_access(&state.membership, &state.pool, auth.user_id).await?;
     let r = store::runtime(&state)?;
     let p = &r.policy;
     if !matches!(request.channel.as_str(), "wechat" | "alipay")
@@ -230,6 +232,9 @@ pub async fn create(
     ApiJson(request): ApiJson<CreateRequest>,
 ) -> ApiResult<Json<store::OrderView>> {
     state.limit_auth(format!("payment-create:{}", auth.user_id), 20)?;
+    // Refresh outside the order transaction. Recovery still returns the original
+    // receipt even when access verification or the provider is unavailable.
+    let membership_refresh = crate::membership::refresh_access(&state, auth.user_id).await;
     // Lock all candidate identities in the common UUID order. A suspension cannot slip
     // between the eligibility check and the new order/work-item commit. Original-key
     // recovery and the expired never-created receipt do not depend on current policy.
@@ -298,6 +303,8 @@ pub async fn create(
         tx.commit().await?;
         return Ok(Json(order.view(slot)?));
     }
+    membership_refresh?;
+    crate::membership::require_access(&state.membership, &mut *tx, auth.user_id).await?;
     let r = runtime?;
     require_funding_reviewers(&mut tx, r, &identities, auth.user_id).await?;
     let frozen_rate: super::RateSnapshot =

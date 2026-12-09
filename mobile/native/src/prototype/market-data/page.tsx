@@ -243,10 +243,11 @@ function ResultRecords({ report }: { report: MarketReport }) {
   </View>;
 }
 
-export function MarketDataPage({ active, onAnalyze, conversations = [], historyBusy = false, historyError = false, hasMoreHistory = false, onLoadHistory, signedIn = false, initialQuery, initialCompanyQuery, initialCompanyIssuerId, initialCompanyView, initialCompanyAccession }: {
+export function MarketDataPage({ active, onAnalyze, conversations = [], historyBusy = false, historyError = false, hasMoreHistory = false, onLoadHistory, signedIn = false, token, initialQuery, initialCompanyQuery, initialCompanyIssuerId, initialCompanyView, initialCompanyAccession }: {
   active: boolean; onAnalyze: (draft: string, conversationId?: string, signal?: AbortSignal) => Promise<boolean>;
   conversations?: { id: string; title: string }[]; historyBusy?: boolean; historyError?: boolean; hasMoreHistory?: boolean;
   onLoadHistory?: (more: boolean) => void; signedIn?: boolean;
+  token?: string;
   initialQuery?: MarketQuery;
   initialCompanyQuery?: string;
   initialCompanyIssuerId?: string;
@@ -302,7 +303,7 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
 
   // News cache hook (kept for news tab & tests)
   const directRead = marketDirectReadAllowed(query, process.env.EXPO_OS);
-  const market = useMarketData(query, active && !companies && query.kind === 'news' && directRead);
+  const market = useMarketData(query, active && !companies && query.kind === 'news' && directRead, token);
   const loading = market.phase === 'loading';
   const oldResult = Boolean(market.report && (market.stale || market.phase === 'error' || market.phase === 'cancelled'));
   const newsCache = market.report?.kind === 'news' ? market.report.newsCache : undefined;
@@ -431,7 +432,6 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
     } catch { if (!controller.signal.aborted) setHandoffError(true); }
     finally { if (handoff.current === controller) { handoff.current = null; setHandoffBusy(false); } }
   };
-
   const companyMatches = matchGlobalCompanies(companyInput);
 
   return <Page
@@ -471,7 +471,7 @@ export function MarketDataPage({ active, onAnalyze, conversations = [], historyB
     {/* ==================== TAB 1: GLOBAL COMPANIES ==================== */}
     {companies ? (
       useLegacyCompanyPanel ? (
-        <CompanyResearchPanel active={active} onAnalyze={onAnalyze} conversations={conversations} historyBusy={historyBusy} historyError={historyError} hasMoreHistory={hasMoreHistory} onLoadHistory={onLoadHistory} signedIn={signedIn} initialCompanyQuery={initialCompanyQuery} initialCompanyIssuerId={initialCompanyIssuerId} initialCompanyView={initialCompanyView} initialCompanyAccession={initialCompanyAccession} />
+        <CompanyResearchPanel active={active} onAnalyze={onAnalyze} conversations={conversations} historyBusy={historyBusy} historyError={historyError} hasMoreHistory={hasMoreHistory} onLoadHistory={onLoadHistory} signedIn={signedIn} token={token} initialCompanyQuery={initialCompanyQuery} initialCompanyIssuerId={initialCompanyIssuerId} initialCompanyView={initialCompanyView} initialCompanyAccession={initialCompanyAccession} />
       ) : (
         <View style={{ gap: 18 }}>
           <View style={{ padding: 18, borderRadius: 18, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.line, gap: 14 }}>

@@ -7,6 +7,8 @@ Authenticated endpoints require `Authorization: Bearer <opaque token>`; sessions
 
 See [payment contract](payments.md) for `/v1/payments` capabilities, independent HKD wallet, CNY quotes, orders, recovery, signed notification hints and maker/checker approval. These funds never mix with QDC or bank simulations. Missing merchant/rate/policy configuration disables new funding. Source implementation and isolated tests do not mean deployment, provider activation or real settlement.
 
+See the [membership contract](membership.md) for Alipay NowPay Direct checkout, authenticated entitlement checks and per-conversation free quota.
+
 The [operator contract](payment-operations.md) adds authenticated payment review, full external-refund evidence workflows, immutable HKD reversal journals and source-file reconciliation. The [FX contract](../src/payments/FX.md) adds explicit opt-in collection of versioned ECB reference evidence while preserving frozen quotes. Neither feature authorizes automatic payouts or bank FX conversion.
 
 ## Shared public news cache

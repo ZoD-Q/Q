@@ -23,6 +23,7 @@ import { appendLocalFinanceTurn, financialAiTitle, isFinancialAiConversation, lo
 import { FINANCIAL_AI_GUIDANCE, respondToFinanceText } from '../finance-agent/intent';
 import { canContinueRecommendation, completedRecommendationModule, decodeRecommendation, decodeRecommendationPage, decodeSelection, isRetiredRecommendationId, mergeRecommendations, recommendationTurnKey, type PendingRecommendation, type Recommendation, type RecommendationMap, type RecommendationSelection } from '../recommendations/core';
 import { readPendingRecommendation, savePendingRecommendation } from '../recommendations/pending';
+import { decodeMembershipStatus, type MembershipStatus } from '../membership/core';
 
 type ActiveRequest = { id: string; conversationId: string; assistantId: string; controller: AbortController; generation: number; automaticInvocationId?: string; appToolAttempted?: boolean; appPhase?: 'reading' | 'analyzing'; timedOut?: boolean };
 type ConsentRequest = { conversation: Conversation; messages: ChatMessage[]; invocationIds: string[]; clearDraft: boolean; appResume?: AppResume; recommendationHandoff?: boolean };
@@ -35,7 +36,7 @@ type ToolResumeTarget = { conversationId: string; messageId: string; invocationI
 const errorCode = (error: unknown) => error instanceof ChatError || error instanceof WorkbenchError ? error.code
   : error instanceof Error && ['EMPTY_MESSAGE', 'MESSAGE_TOO_LONG', 'FINANCE_MESSAGE_TOO_LONG', 'LOCAL_FINANCE_PRIVATE'].includes(error.message) ? error.message : 'REQUEST_FAILED';
 
-export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh', recommendationsVisible = visible) {
+export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh', recommendationsVisible = visible, appVisible = visible) {
   const [session, setSession] = useState<AuthResponse | null>(null);
   const sessionRef = useRef<AuthResponse | null>(null);
   const [statusSnapshot, setStatusSnapshot] = useState(initialAiStatus);
@@ -71,6 +72,50 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh', recommenda
   const list = useRef<Conversation[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const activeIdRef = useRef<string | null>(null);
+  const [memberSnapshot, setMemberSnapshot] = useState<{ token: string; conversationId: string | null; value: MembershipStatus } | null>(null);
+  const [memberRevision, setMemberRevision] = useState(0);
+  const [memberError, setMemberError] = useState(false);
+  const memberEnabled = status?.membership_enabled === true;
+  const memberToken = session?.token;
+  const sameAccount = memberSnapshot?.token === memberToken ? memberSnapshot : null;
+  const memberStatus = memberEnabled ? sameAccount?.value ?? null : null;
+  const memberActive = memberStatus?.active === true
+    && Boolean(memberStatus.expires_at && Date.parse(memberStatus.expires_at) > Date.now());
+  const freeMember = memberEnabled && !memberActive;
+  const remainingFree = sameAccount?.conversationId === activeId
+    ? memberStatus?.remaining_free_turns ?? null
+    : activeId === null ? memberStatus?.free_turn_limit ?? null : null;
+  const refreshMembership = () => setMemberRevision(revision => revision + 1);
+  useEffect(() => {
+    if (!memberEnabled || !memberToken) return;
+    const controller = new AbortController();
+    const path = activeId ? `/v1/membership?conversation_id=${encodeURIComponent(activeId)}` : '/v1/membership';
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let orderPending = false;
+    const pollingDeadline = Date.now() + 2 * 60 * 1000;
+    const poll = async () => {
+      try {
+        const value = await workbenchRequest({ baseUrl: API_URL, path, token: memberToken,
+          decode: decodeMembershipStatus, signal: controller.signal, transport: expoFetch });
+        if (controller.signal.aborted || sessionRef.current?.token !== memberToken) return;
+        orderPending = value.pending_order !== null;
+        setMemberError(false);
+        setMemberSnapshot({ token: memberToken, conversationId: activeId, value });
+        if (!orderPending && value.active && value.expires_at) {
+          const untilExpiry = Date.parse(value.expires_at) - Date.now();
+          timer = setTimeout(() => void poll(), Math.min(Math.max(untilExpiry, 1000), 2147483647));
+        }
+      } catch {
+        if (!controller.signal.aborted && sessionRef.current?.token === memberToken) setMemberError(true);
+      }
+      if (!controller.signal.aborted && orderPending && Date.now() < pollingDeadline) {
+        timer = setTimeout(() => void poll(), 5000);
+      }
+    };
+    const listener = AppState.addEventListener('change', next => { if (next === 'active') setMemberRevision(revision => revision + 1); });
+    void poll();
+    return () => { controller.abort(); listener.remove(); clearTimeout(timer); };
+  }, [activeId, memberEnabled, memberRevision, memberToken]);
   const [draft, updateDraft] = useState('');
   const draftRef = useRef('');
   const draftRevision = useRef(0);
@@ -238,6 +283,8 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh', recommenda
     return generation.current;
   };
   const clearPrivateState = () => {
+    setMemberSnapshot(null);
+    setMemberError(false);
     recommendationsRef.current = {}; setRecommendations({}); setRecommendationCoverage({}); recommendationAttempts.current.clear(); recommendationDrafts.current.clear();
     rememberPendingRecommendation(null); setRecommendationError(null); setRecommendationCursor(null); setRecommendationHistoryError(false);
     setToolResumeTarget(null);
@@ -340,10 +387,10 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh', recommenda
   useEffect(() => {
     // The shell already includes foreground/focus in visible. Keep this independent
     // of login cancellation and session generations, and stop retries while hidden.
-    if (visible) statusMonitor.refresh();
+    if (appVisible) statusMonitor.refresh();
     else statusMonitor.pause();
     return () => statusMonitor.pause();
-  }, [visible, statusMonitor]);
+  }, [appVisible, statusMonitor]);
 
   const authenticate = async (mode: 'login' | 'register', fields: { handle: string; password: string; display_name?: string }) => {
     if (authLock.current) return false;
@@ -460,10 +507,14 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh', recommenda
     if (!authenticated) { setAuthOpen(true); return false; }
     if (!historyReady.current || historyOwner.current !== authenticated.token) return false;
     if (!status?.configured) { setMessageError(statusBusy ? 'AI_STATUS_CHECKING' : statusError || 'AI_NOT_CONFIGURED'); return false; }
+    if (freeMember && (conversation.plugin || appResume || recommendationHandoff || invocationIds.length)) {
+      setMessageError('MEMBERSHIP_REQUIRED'); return false;
+    }
+    const source = baseMessages.findLast(message => message.role === 'user');
     let context: ReturnType<typeof buildContext>;
     try {
       const lastUser = baseMessages.findLastIndex(message => message.role === 'user');
-      context = buildContext(baseMessages.slice(0, lastUser + 1), !conversation.plugin ? guidanceFor(baseMessages[lastUser]?.content ?? '') : '');
+      context = buildContext(baseMessages.slice(0, lastUser + 1), !freeMember && !conversation.plugin ? guidanceFor(source?.content ?? '') : '');
     }
     catch (error) { setMessageError(errorCode(error)); return false; }
     if (!consentGate.request(authenticated.token, generation.current, { conversation, messages: baseMessages, invocationIds, clearDraft, ...(appResume ? { appResume } : {}), recommendationHandoff })) {
@@ -473,14 +524,15 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh', recommenda
     const request: ActiveRequest = { id: randomUUID(), conversationId: conversation.id, assistantId: randomUUID(), controller: new AbortController(), generation: generation.current };
     if (writers.current.get(authenticated.token)?.hasPending(conversation.id)) { setHistoryError('HISTORY_SAVE_PENDING'); return false; }
     const selectedPlugin = conversation.plugin;
-    const requestThinking = !appResume && !selectedPlugin && !recommendationHandoff && think;
-    const appEnabled = !selectedPlugin && !requestThinking && status.app_tools_version === 1;
+    const requestModel = freeMember ? 'deepseek-flash' : model;
+    const requestThinking = !freeMember && !appResume && !selectedPlugin && !recommendationHandoff && think;
+    const appEnabled = !freeMember && !selectedPlugin && !requestThinking && status.app_tools_version === 1;
     const companyEnabled = appEnabled && status.company_research_version === 1;
     const filingEnabled = appEnabled && status.filing_research_version === 1;
     if (appResume && appResume.context.some(item => item.name === 'company_filings' || item.name === 'company_filing') && !filingEnabled) { setMessageError('APP_RESULT_RELOAD'); return false; }
     if (appResume && appResume.context.some(item => item.name === 'company_search' || item.name === 'company_research') && !companyEnabled) { setMessageError('APP_RESULT_RELOAD'); return false; }
     if (appResume && (!appEnabled || appResume.token !== authenticated.token || appResume.conversationId !== conversation.id)) { setMessageError('APP_RESULT_RELOAD'); return false; }
-    const answer: ChatMessage = { id: request.assistantId, role: 'assistant', content: appResume?.text ?? '', status: 'pending', model, thinking: requestThinking, contextLimited: context.limited, toolInvocationIds: invocationIds };
+    const answer: ChatMessage = { id: request.assistantId, role: 'assistant', content: appResume?.text ?? '', status: 'pending', model: requestModel, thinking: requestThinking, contextLimited: context.limited, toolInvocationIds: invocationIds };
     inflight.current = request;
     if (appResume) {
       request.appToolAttempted = true;
@@ -502,8 +554,7 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh', recommenda
       if (!current()) return;
       // Both requests start only after the user turn is durable. Discovery has its own
       // cancellation and budget, so a slow card cannot delay the streaming answer.
-      const source = baseMessages.findLast(message => message.role === 'user');
-      if (source && !invocationIds.length && !continuationKey && !appResume && !recommendationHandoff) createRecommendations(authenticated, next, source);
+      if (!freeMember && source && !invocationIds.length && !continuationKey && !appResume && !recommendationHandoff) createRecommendations(authenticated, next, source);
       if (continuationKey) { continuedInvocations.current.add(continuationKey); setToolResumeTarget(null); }
       const appContext: AppToolContext[] = appResume ? [...appResume.context] : [];
       const seen = new Set(appContext.map(item => JSON.stringify({ name: item.name, arguments: item.arguments })));
@@ -523,7 +574,8 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh', recommenda
           let receivedText = '';
           if (appContext.length) { request.appPhase = 'analyzing'; setPhase('thinking'); }
           const outgoing = fitChatRequestHistory({
-            model, thinking: requestThinking, messages: context.messages,
+            model: requestModel, thinking: requestThinking, messages: context.messages,
+            ...(memberEnabled && source ? { conversation_id: next.id, turn_id: source.id } : {}),
             ...(appEnabled ? { app_tools_version: 1 as const, ...(companyEnabled ? { company_research_version: 1 as const } : {}), ...(filingEnabled ? { filing_research_version: 1 as const } : {}), app_context: appContext, ...(finalOnly ? { app_final_only: true } : {}) } : {}),
             ...(selectedPlugin ? { plugin_connection_id: selectedPlugin.id, tool_invocation_ids: invocationIds, ...(status.automatic_readonly_tools === true ? { automatic_readonly_tools: true } : {}) } : {}),
           });
@@ -577,7 +629,8 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh', recommenda
           } else {
             seen.add(signature);
             request.appPhase = 'reading'; setPhase('thinking');
-            result = await executeAppCommand(command, locale, { signal: request.controller.signal, transport: expoFetch });
+            result = await executeAppCommand(command, locale, { signal: request.controller.signal, transport: expoFetch,
+              ...(memberEnabled ? { token: authenticated.token } : {}) });
           }
           if (!current()) return;
           const coveredModule = completedRecommendationModule(command, result);
@@ -622,12 +675,17 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh', recommenda
         : request.appToolAttempted ? appContinuations.current.has(answer.id) ? 'APP_EXPLANATION_FAILED' : 'APP_QUERY_INTERRUPTED'
         : request.controller.signal.aborted ? request.timedOut ? 'REQUEST_TIMEOUT' : 'CANCELLED' : errorCode(error);
       updateAnswer(request, message => ({ ...message, status: code === 'CANCELLED' ? 'cancelled' : 'error', errorCode: code }));
+      if (code === 'FREE_CHAT_LIMIT' || code === 'MEMBERSHIP_REQUIRED') {
+        setMessageError(code);
+        if (clearDraft && !draftRef.current.trim() && source) setDraft(source.content);
+      }
     }).finally(async () => {
       const final = list.current.find(item => item.id === request.conversationId);
       let saved = false;
       if (final && sessionRef.current?.token === authenticated.token && !writers.current.get(authenticated.token)?.hasPending(final.id)) saved = await persist(authenticated, final);
       const stillActive = inflight.current === request;
       if (stillActive) { inflight.current = null; if (mounted.current) setPhase('idle'); }
+      if (memberEnabled && mounted.current && sessionRef.current?.token === authenticated.token) refreshMembership();
       if (stillActive && !saved && isCurrent(request.generation) && request.automaticInvocationId && final?.messages.at(-1)?.status === 'tool') {
         setToolResumeTarget({ conversationId: request.conversationId, messageId: request.assistantId, invocationId: request.automaticInvocationId });
       }
@@ -732,6 +790,7 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh', recommenda
     return true;
   };
   const addLocalFinance = (turn: LocalFinanceTurn, continueLocal = false) => {
+    if (freeMember) { setMessageError('MEMBERSHIP_REQUIRED'); return false; }
     if (authBusy || historyAction.current) return false;
     const previous = continueLocal ? list.current.find(item => item.id === activeIdRef.current) ?? null : null;
     if (previous && !previous.localOnly) return false;
@@ -752,15 +811,20 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh', recommenda
     if (inflight.current || historyBusy || (activeIdRef.current && !hydrated.current.has(activeIdRef.current))) return false;
     const trimmed = value.trim();
     if (!trimmed) return false;
+    if (freeMember && (remainingFree === 0 || messageError === 'FREE_CHAT_LIMIT')) {
+      setMessageError('FREE_CHAT_LIMIT'); return false;
+    }
     const active = list.current.find(item => item.id === activeIdRef.current);
     if (active?.localOnly) return addLocalFinance(respondToFinanceText(trimmed, locale) ?? localFinanceHelp(locale, trimmed), true);
-    if (!financialAi && !isFinancialAiConversation(active) && !plugin && !active?.plugin) {
+    if (!freeMember && !financialAi && !isFinancialAiConversation(active) && !plugin && !active?.plugin) {
       const financial = respondToFinanceText(trimmed, locale);
       if (financial) return addLocalFinance(financial);
     }
     const current = list.current.find(item => item.id === activeIdRef.current) ?? { id: randomUUID(), title: financialAi ? financialAiTitle(trimmed, locale) : Array.from(trimmed).slice(0, 24).join(''), messages: [], ...(plugin ? { plugin } : {}) };
     if (current.messages.at(-1) && appContinuations.current.has(current.messages.at(-1)!.id) && current.messages.findLast(message => message.role === 'user')?.content === trimmed) return resumeAppResult(current.messages.at(-1)!.id);
-    if (current.messages.at(-1)?.errorCode === 'HISTORY_SAVE_FAILED' && current.messages.findLast(message => message.role === 'user')?.content === trimmed) {
+    const lastError = current.messages.at(-1)?.errorCode;
+    if ((lastError === 'HISTORY_SAVE_FAILED' || lastError === 'FREE_CHAT_LIMIT' || lastError === 'MEMBERSHIP_REQUIRED')
+      && current.messages.findLast(message => message.role === 'user')?.content === trimmed) {
       const base = prepareRetry(current);
       return base ? start(current, base, [], true) : false;
     }
@@ -1058,6 +1122,8 @@ export function useChat(visible: boolean, locale: 'zh' | 'en' = 'zh', recommenda
 
   return {
     session, status, statusError, statusPhase, statusBusy, reconnect: statusMonitor.refresh,
+    membership: { enabled: memberEnabled, active: memberActive, status: memberStatus, remaining: remainingFree,
+      error: memberError, refresh: refreshMembership },
     authBusy, authOpen, authError, authenticate, logout, closeAuth, restore,
     openAuth: () => { setAuthError(''); setAuthOpen(true); },
     historyError, historyBusy, historyUnavailable, historyCursor, loadHistory, retryHistory,

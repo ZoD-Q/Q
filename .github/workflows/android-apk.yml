@@ -52,7 +52,7 @@ jobs:
         run: npm ci
 
       - name: Generate native project
-        working-directory: mobile
+        working-directory: mobile/native
         env:
           EXPO_PUBLIC_API_URL: ${{ inputs.api_url }}
         run: npx expo prebuild --platform android --no-install
@@ -71,8 +71,34 @@ jobs:
           print('foojay line removed:', 'foojay' not in text)
           PY
 
+      - name: Write Gradle plugin-resolution init script
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/q-init.gradle" <<'EOF'
+          settingsEvaluated { settings ->
+            settings.pluginManagement {
+              repositories {
+                gradlePluginPortal()
+                mavenCentral()
+                google()
+              }
+              resolutionStrategy {
+                eachPlugin {
+                  if (requested.id.id == 'org.jetbrains.kotlin.jvm') {
+                    useModule("org.jetbrains.kotlin:kotlin-gradle-plugin:${requested.version}")
+                  }
+                  if (requested.id.id == 'org.jetbrains.kotlin.android') {
+                    useModule("org.jetbrains.kotlin:kotlin-gradle-plugin:${requested.version}")
+                  }
+                }
+              }
+            }
+          }
+          EOF
+          echo "init script ready"
+
       - name: Configure release signing
-        working-directory: mobile/android
+        working-directory: mobile/native/android
         env:
           KEYSTORE_BASE64: ${{ secrets.Q_ANDROID_KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.Q_ANDROID_KEYSTORE_PASSWORD }}
@@ -99,7 +125,7 @@ jobs:
           PY
 
       - name: Build release APK
-        working-directory: mobile/android
+        working-directory: mobile/native/android
         env:
           KEYSTORE_PASSWORD: ${{ secrets.Q_ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.Q_ANDROID_KEY_ALIAS }}
@@ -107,7 +133,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew assembleRelease --no-daemon --stacktrace
+          ./gradlew assembleRelease --no-daemon --stacktrace --init-script "$RUNNER_TEMP/q-init.gradle"
           APK=$(find app/build/outputs/apk/release -name '*.apk' | head -1)
           cp "$APK" "$GITHUB_WORKSPACE/xiaoq.apk"
 
@@ -117,26 +143,22 @@ jobs:
           APKSIGNER=$(find "$ANDROID_HOME" -name apksigner -type f 2>/dev/null | sort | tail -1)
           "$APKSIGNER" verify --print-certs "$GITHUB_WORKSPACE/xiaoq.apk" | head -5
 
-      - name: Publish GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          VERSION="${{ inputs.version }}"
-          if [ -z "$VERSION" ]; then
-            VERSION=$(python3 -c "import json;print(json.load(open('mobile/native/package.json'))['version'])")
-          fi
-          TAG="apk-${VERSION}-${GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" "$GITHUB_WORKSPACE/xiaoq.apk" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "小Q Android ${VERSION} (${GITHUB_RUN_NUMBER})" \
-            --notes "API: ${{ inputs.api_url }}
-          Build: ${GITHUB_SHA}
-          安装说明：下载 APK，允许“安装未知应用”，安装后打开即可。"
-          echo "release tag: $TAG"
-
       - uses: actions/upload-artifact@v4
         with:
           name: xiaoq-apk
           path: xiaoq.apk
           retention-days: 30
+
+      - name: Publish GitHub Release
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          API_URL: ${{ inputs.api_url }}
+        run: |
+          set -euo pipefail
+          VERSION=$(python3 -c "import json;print(json.load(open('mobile/native/package.json'))['version'])")
+          printf 'API: %s\nBuild: %s\n' "$API_URL" "$GITHUB_SHA" > "$RUNNER_TEMP/notes.md"
+          gh release create "apk-${VERSION}-${GITHUB_RUN_NUMBER}" "$GITHUB_WORKSPACE/xiaoq.apk" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "xiaoq-android-${VERSION}-${GITHUB_RUN_NUMBER}" \
+            --notes-file "$RUNNER_TEMP/notes.md"

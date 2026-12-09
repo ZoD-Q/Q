@@ -7,7 +7,9 @@ import { router } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import {
   MessageCircle,
+  BarChart3,
   ChevronRight,
+  Crown,
   Code2,
   History,
   Layers3,
@@ -30,10 +32,12 @@ import { pluginEntryIntentReducer } from "./plugin-host/core";
 import { useQAccount } from "./account/account-state";
 import { useSocial } from "./social";
 import { MarketDataPage } from './market-data/page';
+import { DataServicePage } from './data-service/page';
 import { validateAppNavigationAction, type AppNavigationAction } from './app-assistant/core';
 import { isRetiredModuleId, retiredModuleMessage, type RetiredModuleId } from './app-assistant/catalog';
 import { getSessionRevision } from '../services/session-store';
 import { recommendationNavigation, type RecommendationCandidate } from './recommendations/core';
+import { MembershipSheet } from './membership/sheet';
 
 const serviceNavigation: {
   id: PageId;
@@ -43,6 +47,7 @@ const serviceNavigation: {
 }[] = [
   { id: "plugins", zh: "插件", en: "Plugins", icon: Layers3 },
   { id: "market-data", zh: "金融数据", en: "Financial data", icon: TrendingUp },
+  { id: "data-service", zh: "数据服务", en: "Data service", icon: BarChart3 },
   { id: "plugin-workbench", zh: "插件工作台", en: "Plugin workbench", icon: Code2 },
   { id: "finance", zh: "理财", en: "Financial services", icon: TrendingUp },
   { id: "wallet", zh: "钱包", en: "Wallet", icon: Wallet },
@@ -115,6 +120,7 @@ function Sidebar({
   close,
   items,
   onOpen,
+  onMembership,
 }: {
   page: PageId;
   navigate: (page: PageId) => void;
@@ -122,6 +128,7 @@ function Sidebar({
   close: () => void;
   items: Conversation[];
   onOpen: (id: string) => void;
+  onMembership?: () => void;
 }) {
   const { colors, text, name, phone } = useDesign();
   const account = useQAccount();
@@ -208,6 +215,7 @@ function Sidebar({
         <View style={{ gap: 4 }}>
           {nav("chat", text("新聊天", "New chat"), SquarePen, newChat)}
           {nav("history", text("历史记录", "History"), History)}
+          {onMembership ? nav("profile", text("小Q会员", "Q membership"), Crown, onMembership) : null}
         </View>
         <View style={{ gap: 8 }}>
           <Type size={11} muted style={{ paddingHorizontal: 12 }}>
@@ -426,17 +434,30 @@ export function PrototypeApp({ initialPage = "chat", retiredEntry }: { initialPa
   const [appEntry, setAppEntry] = useState<{ revision: number; owner: string | null; action: AppNavigationAction } | null>(null);
   const [sidebar, setSidebar] = useState(true);
   const [drawer, setDrawer] = useState(false);
+  const [membershipOpen, setMembershipOpen] = useState(false);
   const [pendingPluginIntent, updatePluginIntent] = useReducer(pluginEntryIntentReducer, null);
   const [recommendationEntry, setRecommendationEntry] = useState<{ revision: number; owner: string; candidate: RecommendationCandidate } | null>(null);
   const focused = useIsFocused();
   const [foreground, setForeground] = useState(AppState.currentState === "active");
   const social = useSocial();
   const active = focused && foreground;
-  const chat = useChat(active && (page === "chat" || page === "plugins" || page === "history"), locale, active && page === 'chat');
+  const chat = useChat(active && (page === "chat" || page === "plugins" || page === "history"), locale, active && page === 'chat', active);
+  const memberLocked = chat.membership.enabled && !chat.membership.active;
+  const freePage = (target: PageId) => target === 'chat' || target === 'history' || target === 'profile';
+  if (memberLocked && chat.membership.status && !freePage(page)) setPage('chat');
+  const openMembership = () => {
+    setDrawer(false);
+    if (chat.session) {
+      chat.membership.refresh();
+      setMembershipOpen(true);
+    }
+    else { setPage('chat'); chat.openAuth(); }
+  };
   const items = chat.items;
   const reduced = useReducedMotion();
   const navigate = (next: PageId, action?: AppNavigationAction) => {
     selectionFeedback();
+    if (memberLocked && !freePage(next)) { openMembership(); return; }
     setAppEntry(action ? { revision: getSessionRevision(), owner: chat.session?.user.id ?? null, action } : null);
     setPage(next);
     setDrawer(false);
@@ -449,7 +470,10 @@ export function PrototypeApp({ initialPage = "chat", retiredEntry }: { initialPa
     }
     try {
       const action = validateAppNavigationAction(value);
-      if (action.module === 'social') { setDrawer(false); router.push('/social'); }
+      if (action.module === 'social') {
+        if (memberLocked) openMembership();
+        else { setDrawer(false); router.push('/social'); }
+      }
       else navigate(action.module, action);
     } catch { notify(text('该入口暂不可用，请从侧栏打开。', 'This entry is unavailable. Open it from the sidebar.')); }
   };
@@ -531,6 +555,7 @@ export function PrototypeApp({ initialPage = "chat", retiredEntry }: { initialPa
             <Sidebar
               {...{ page, navigate, newChat, items }}
               onOpen={open}
+              onMembership={chat.membership.enabled ? openMembership : undefined}
               close={() => setSidebar(false)}
             />
           </View>
@@ -592,7 +617,7 @@ export function PrototypeApp({ initialPage = "chat", retiredEntry }: { initialPa
             <IconAction
               icon={MessageCircle}
               label={social.unreadCount ? text(`消息，${social.unreadCount} 条未读`, `Messages, ${social.unreadCount} unread`) : text("消息", "Messages")}
-              onPress={() => { selectionFeedback(); setDrawer(false); router.push("/social"); }}
+              onPress={() => { selectionFeedback(); if (memberLocked) openMembership(); else { setDrawer(false); router.push("/social"); } }}
             />
             {social.unreadCount > 0 ? <View pointerEvents="none" accessibilityElementsHidden
               style={{ position: "absolute", top: 3, right: 2, minWidth: 18, minHeight: 18, paddingHorizontal: 4,
@@ -602,10 +627,12 @@ export function PrototypeApp({ initialPage = "chat", retiredEntry }: { initialPa
           </View>
         </View>
         <Reveal key={page} style={{ flex: 1 }}>
-          {!active ? <View style={{ flex: 1 }} /> : page === "chat" ? (
-            <ChatPage controller={chat} onOpenPlugins={() => navigate("plugins")} onOpenFinancialService={navigate} onOpenMarketData={() => navigate('market-data')} onOpenAppAction={openAppAction} onSelectRecommendation={(recordId, candidateId, continueExisting) => { void openRecommendation(recordId, candidateId, continueExisting); }} />
+          {!active || (memberLocked && !freePage(page)) ? <View style={{ flex: 1 }} /> : page === "chat" ? (
+            <ChatPage controller={chat} onOpenMembership={openMembership} onNewChat={newChat}
+              onOpenPlugins={() => navigate("plugins")} onOpenFinancialService={navigate} onOpenMarketData={() => navigate('market-data')} onOpenAppAction={openAppAction} onSelectRecommendation={(recordId, candidateId, continueExisting) => { void openRecommendation(recordId, candidateId, continueExisting); }} />
           ) : page === 'market-data' ? (
-            <MarketDataPage key={`${chat.privacyEpoch}:${JSON.stringify(entry)}`} active={active} signedIn={Boolean(chat.session)} initialQuery={entry?.module === 'market-data' ? entry.marketQuery : undefined}
+            <MarketDataPage key={`${chat.privacyEpoch}:${JSON.stringify(entry)}`} active={active} signedIn={Boolean(chat.session)}
+              token={chat.membership.enabled ? chat.session?.token : undefined} initialQuery={entry?.module === 'market-data' ? entry.marketQuery : undefined}
               initialCompanyQuery={entry?.module === 'market-data' ? entry.companyQuery : undefined} initialCompanyIssuerId={entry?.module === 'market-data' ? entry.companyIssuerId : undefined}
               initialCompanyView={entry?.module === 'market-data' ? entry.companyView : undefined} initialCompanyAccession={entry?.module === 'market-data' ? entry.companyAccession : undefined}
               conversations={chat.items.filter(item => !item.localOnly && !item.plugin && !item.messages.some(message => message.localFinance || message.financeResult)).map(item => ({ id: item.id, title: item.title }))}
@@ -615,6 +642,8 @@ export function PrototypeApp({ initialPage = "chat", retiredEntry }: { initialPa
                 if (prepared && !signal?.aborted) navigate('chat');
                 return prepared;
               }} />
+          ) : page === 'data-service' ? (
+            <DataServicePage />
           ) : page === "history" ? (
             <HistoryPage controller={chat} items={items} onOpen={open} onNew={newChat} />
           ) : page === "profile" ? (
@@ -630,7 +659,7 @@ export function PrototypeApp({ initialPage = "chat", retiredEntry }: { initialPa
                 else { chat.selectPlugin(connection); navigate("chat"); }
               }} />
           ) : (
-            <ServicePage key={`${chat.privacyEpoch}:${JSON.stringify(entry)}`} page={page} active={active} insuranceEntry={entry?.module === 'insurance' ? entry : undefined} onOpenWorkbench={() => navigate("plugin-workbench")} onAnalyze={async (draft, conversationId, signal) => {
+            <ServicePage key={`${chat.privacyEpoch}:${JSON.stringify(entry)}`} page={page} active={active} insuranceEntry={entry?.module === 'insurance' ? entry : undefined} onOpenWorkbench={() => navigate("plugin-workbench")} onOpenDataService={() => navigate("data-service")} onAnalyze={async (draft, conversationId, signal) => {
               const prepared = await chat.prepareResearchDraft(draft, conversationId, signal);
               if (prepared && !signal?.aborted) navigate('chat');
               return prepared;
@@ -685,11 +714,17 @@ export function PrototypeApp({ initialPage = "chat", retiredEntry }: { initialPa
             <Sidebar
               {...{ page, navigate, newChat, items }}
               onOpen={open}
+              onMembership={chat.membership.enabled ? openMembership : undefined}
               close={() => setDrawer(false)}
             />
           </View>
         </View>
       </Modal>
+      {chat.membership.enabled && chat.session && membershipOpen ? (
+        <MembershipSheet key={chat.session.user.id} visible token={chat.session.token} status={chat.membership.status}
+          active={chat.membership.active} statusError={chat.membership.error}
+          onRefresh={chat.membership.refresh} onClose={() => setMembershipOpen(false)} />
+      ) : null}
       {!!notice ? (
         <View
           pointerEvents="box-none"

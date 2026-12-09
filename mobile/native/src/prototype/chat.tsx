@@ -67,8 +67,10 @@ export type { Conversation, ChatMessage } from "./ai-chat/state-model";
 export function QGlyph({ size = 48 }: { size?: number }) {
   return <QCompanion size={size} showBadge={false} />;
 }
-export function ChatPage({ controller, onOpenPlugins, onOpenFinancialService, onOpenMarketData, onOpenAppAction, onSelectRecommendation }: {
+export function ChatPage({ controller, onOpenMembership, onNewChat, onOpenPlugins, onOpenFinancialService, onOpenMarketData, onOpenAppAction, onSelectRecommendation }: {
   controller: ChatController;
+  onOpenMembership: () => void;
+  onNewChat: () => void;
   onOpenPlugins: () => void;
   onOpenFinancialService: (category: 'insurance' | 'finance') => void;
   onOpenMarketData: () => void;
@@ -77,6 +79,9 @@ export function ChatPage({ controller, onOpenPlugins, onOpenFinancialService, on
 }) {
   const { conversation, draft, setDraft, model, setModel, think, setThink } = controller;
   const { colors, text, phone, locale } = useDesign();
+  const free = controller.membership.enabled && !controller.membership.active;
+  const displayModel = free ? "deepseek-flash" : model;
+  const limitReached = free && (controller.membership.remaining === 0 || controller.messageError === 'FREE_CHAT_LIMIT');
   const [models, setModels] = useState(false);
   const [tools, setTools] = useState(false);
   const [bankForm, setBankForm] = useState(false);
@@ -234,21 +239,21 @@ export function ChatPage({ controller, onOpenPlugins, onOpenFinancialService, on
           }}
         >
           <View style={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
-            <IconAction icon={BookOpen} label={text('金融知识', 'Financial knowledge')} onPress={() => setKnowledgeOpen(true)} />
+            <IconAction icon={BookOpen} label={text('金融知识', 'Financial knowledge')} onPress={free ? onOpenMembership : () => setKnowledgeOpen(true)} />
             <IconAction
               icon={Plus}
               label={text("添加工具", "Add tools")}
               selected={tools}
-              onPress={() => setTools(true)}
+              onPress={free ? onOpenMembership : () => setTools(true)}
             />
-            {think ? <Lightbulb size={15} color={colors.accent} /> : null}
+            {think && !free ? <Lightbulb size={15} color={colors.accent} /> : null}
           </View>
           <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexShrink: 1, minWidth: 0 }}>
             {localOnly ? <Type size={13} muted>{text('本地', 'On-device')}</Type> : <Pressable
               accessibilityRole="button"
               accessibilityLabel={text(
-                `选择模型，当前${MODEL_NAMES[model]}`,
-                `Choose model, currently ${MODEL_NAMES[model]}`,
+                `选择模型，当前${MODEL_NAMES[displayModel]}`,
+                `Choose model, currently ${MODEL_NAMES[displayModel]}`,
               )}
               onPress={() => setModels(true)}
               style={({ pressed }) => ({
@@ -262,15 +267,15 @@ export function ChatPage({ controller, onOpenPlugins, onOpenFinancialService, on
               })}
             >
               <Type size={13} muted>
-                {phone ? model === "deepseek-flash" ? "Flash" : "Pro" : MODEL_NAMES[model]}
+                {phone ? displayModel === "deepseek-flash" ? "Flash" : "Pro" : MODEL_NAMES[displayModel]}
               </Type>
               <ChevronDown size={12} color={colors.muted} />
             </Pressable>}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={controller.busy ? text("停止回答", "Stop answer") : text("发送消息", "Send message")}
-              accessibilityState={{ disabled: !controller.busy && (!draft.trim() || controller.authBusy || controller.historyBusy) }}
-              disabled={!controller.busy && (!draft.trim() || controller.authBusy || controller.historyBusy)}
+              accessibilityState={{ disabled: !controller.busy && (limitReached || !draft.trim() || controller.authBusy || controller.historyBusy) }}
+              disabled={!controller.busy && (limitReached || !draft.trim() || controller.authBusy || controller.historyBusy)}
               onPress={controller.busy ? controller.stop : send}
               style={({ pressed }) => ({
                 width: touchSize,
@@ -278,14 +283,14 @@ export function ChatPage({ controller, onOpenPlugins, onOpenFinancialService, on
                 borderRadius: 16,
                 alignItems: "center",
                 justifyContent: "center",
-                backgroundColor: controller.busy || draft.trim() ? colors.accent : colors.soft,
+                backgroundColor: controller.busy || (!limitReached && draft.trim()) ? colors.accent : colors.soft,
                 transform: [{ scale: pressed ? 0.94 : 1 }],
               })}
             >
               {controller.busy ? <Square size={17} fill={colors.onAccent} color={colors.onAccent} /> : <ArrowUp
                 size={21}
                 strokeWidth={1.8}
-                color={draft.trim() ? colors.onAccent : colors.faint}
+                color={!limitReached && draft.trim() ? colors.onAccent : colors.faint}
               />}
             </Pressable>
           </View>
@@ -474,8 +479,8 @@ export function ChatPage({ controller, onOpenPlugins, onOpenFinancialService, on
             {!draft.trim() ? prompts : null}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8 }}>
               <Action kind="ghost" label={text('金融数据', 'Financial data')} onPress={onOpenMarketData} />
-              <Action kind="ghost" label={text('小Q能帮什么', 'What can Q do?')} onPress={() => setAppFunctions(true)} />
-              <Action kind="ghost" label={text('金融服务', 'Financial services')} onPress={() => setFinancialServices(true)} />
+              <Action kind="ghost" label={text('小Q能帮什么', 'What can Q do?')} onPress={free ? onOpenMembership : () => setAppFunctions(true)} />
+              <Action kind="ghost" label={text('金融服务', 'Financial services')} onPress={free ? onOpenMembership : () => setFinancialServices(true)} />
             </View>
           </View> : null}
         </ScrollView>
@@ -483,6 +488,16 @@ export function ChatPage({ controller, onOpenPlugins, onOpenFinancialService, on
       <ScrollView testID="chat-composer-dock" keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets={false}
         style={{ flexGrow: 0, flexShrink: 1, maxHeight: dockMaxHeight }}
         contentContainerStyle={{ paddingHorizontal: phone ? 16 : 36, paddingTop: compactWelcome ? 4 : 12, paddingBottom: phone ? 8 : 24 }}>
+        {free && controller.session && (controller.membership.remaining !== null || limitReached) ? (
+          <View style={{ gap: 6, paddingHorizontal: 2, paddingBottom: 8 }}>
+            <Type size={12} muted>{limitReached ? text('本聊天的免费额度已用完', 'This chat has reached its free limit')
+              : text(`本聊天还可发 ${controller.membership.remaining} 句`, `${controller.membership.remaining} free messages left in this chat`)}</Type>
+            {limitReached ? <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              <Action kind="secondary" label={text('新建聊天', 'New chat')} onPress={onNewChat} />
+              <Action label={text('开通会员', 'Open membership')} onPress={onOpenMembership} />
+            </View> : null}
+          </View>
+        ) : null}
         {composer}
       </ScrollView>
       <FinanceTaskSheet key={`${controller.session?.user.id ?? 'guest'}:${controller.privacyEpoch}`} visible={knowledgeOpen} knowledgeOnly initialTask="knowledge" onClose={() => setKnowledgeOpen(false)} onSubmit={controller.addLocalFinance} />
@@ -546,9 +561,13 @@ export function ChatPage({ controller, onOpenPlugins, onOpenFinancialService, on
         onClose={() => setModels(false)}
       >
         {(["deepseek-flash", "deepseek-v4-pro"] as AiModel[]).map((item, index) => (
-          <Row key={item} title={MODEL_NAMES[item]} subtitle={index === 0 ? text("日常问答，优先速度", "Everyday questions, faster responses") : text("更复杂的任务与分析", "More complex tasks and analysis")}
-            right={model === item ? <Check size={18} color={colors.accent} /> : undefined}
-            onPress={controller.busy ? undefined : () => { selectionFeedback(); setModel(item); setModels(false); }} last={index === 1} />
+          <Row key={item} title={MODEL_NAMES[item]} subtitle={index === 0 ? text("日常问答，优先速度", "Everyday questions, faster responses") : free ? text("会员功能", "Membership feature") : text("更复杂的任务与分析", "More complex tasks and analysis")}
+            right={displayModel === item ? <Check size={18} color={colors.accent} /> : undefined}
+            onPress={controller.busy ? undefined : () => {
+              selectionFeedback(); setModels(false);
+              if (free && item === 'deepseek-v4-pro') onOpenMembership();
+              else setModel(item);
+            }} last={index === 1} />
         ))}
         {controller.busy ? <Type size={13} muted>{text("先停止当前回答，再切换模型。", "Stop the current answer before switching models.")}</Type> : null}
       </Sheet>

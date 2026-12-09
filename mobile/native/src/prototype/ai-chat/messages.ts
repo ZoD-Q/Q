@@ -19,6 +19,10 @@ export function chatErrorMessage(code: string, text: Translate, canResumeAppResu
     case 'CONTENT_BLOCKED': return text('这段内容未通过基础安全检查，请修改后重试。', 'This content did not pass the basic safety check. Edit it and try again.');
     case 'ACCOUNT_SUSPENDED': return text('此账号已暂停使用，请通过设置中的反馈邮箱联系处理。', 'This account is suspended. Contact the feedback address in Settings.');
     case 'AI_NOT_CONFIGURED': return text('服务端还没有配置 DeepSeek，暂时无法开始对话。', 'DeepSeek is not configured on the server yet.');
+    case 'FREE_CHAT_LIMIT': return text('本聊天的免费额度已用完。可以新建聊天，或开通会员继续。', 'This chat reached its free limit. Start a new chat or open membership to continue.');
+    case 'MEMBERSHIP_REQUIRED': return text('开通小Q会员后即可使用这项功能。', 'Open Q membership to use this feature.');
+    case 'MEMBERSHIP_CLIENT_UPDATE_REQUIRED': return text('更新小Q后即可使用免费对话。', 'Update Q to use free chat.');
+    case 'CHAT_TURN_PENDING': return text('上一条消息还在确认，可以稍后重试。', 'The message is still being confirmed. Retry shortly.');
     case 'AI_STATUS_CHECKING': return text('正在检查 Q 对话配置，请稍候再发送。', 'Checking the Q chat configuration. Try sending again shortly.');
     case 'AI_AUTH_ERROR': return text('DeepSeek 服务凭据当前不可用，请联系管理员。', 'The DeepSeek service credentials are unavailable. Contact the administrator.');
     case 'AI_QUOTA_EXCEEDED': return text('DeepSeek 账户额度不足，请联系管理员后重试。', 'The DeepSeek account has insufficient credit. Contact the administrator.');

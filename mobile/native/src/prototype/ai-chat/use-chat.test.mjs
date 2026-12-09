@@ -16,6 +16,7 @@ const resolver = registerHooks({ resolve(specifier, context, next) {
   return next(specifier, context);
 } });
 const stream = await import('./stream.ts');
+const membershipCore = await import('../membership/core.ts');
 const appCore = await import('../app-assistant/core.ts');
 const appPresentation = await import('../app-assistant/presentation.ts');
 const companyHandoff = await import('../company-research/handoff.ts');
@@ -130,6 +131,7 @@ function harness({ stored = token, statusFetch = async () => json(configured), m
     './state-model': stateModel,
     './history': history,
     './consent': { createAiConsentGate: () => createAiConsentGate(consent), hasAiConsent: consent.allows, revokeAiConsent: consent.revoke, subscribeAiConsent: consent.subscribe },
+    '../membership/core': membershipCore,
     './status-monitor': {
       initialAiStatus: { phase: 'checking', status: null, error: '' },
       createAiStatusMonitor: options => createAiStatusMonitor({ ...options, schedule: (callback, delay) => {

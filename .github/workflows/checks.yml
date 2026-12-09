@@ -200,6 +200,7 @@ jobs:
           cargo test --locked --manifest-path backend/Cargo.toml
           cargo test --locked --manifest-path backend/Cargo.toml --example beauty_mcp
           cargo test --locked --manifest-path backend/Cargo.toml --test postgres -- --ignored
+          cargo test --locked --manifest-path backend/Cargo.toml --lib membership::tests:: -- --ignored
           cargo test --locked --manifest-path backend/Cargo.toml --test account_lifecycle -- --ignored
           cargo test --locked --manifest-path backend/Cargo.toml --test ai_history -- --ignored
           cargo test --locked --manifest-path backend/Cargo.toml --test social -- --ignored
