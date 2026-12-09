@@ -35,7 +35,6 @@ export type PageId =
   | "insurance"
   | "finance"
   | "wallet"
-  | "keys"
   | "profile";
 export type ThemeId = "warm" | "light" | "dark";
 export type LocaleId = "zh" | "en";

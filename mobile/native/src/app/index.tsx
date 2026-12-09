@@ -6,8 +6,9 @@ export default function Index() {
   const retired = isRetiredModuleId(view) ? view : undefined;
   const page =
     view === "wallet" ? "wallet" :
-    view === "keys" ? "keys" :
     view === "plugins" ? "plugins" :
+    view === "market-data" ? "market-data" :
+    view === "history" ? "history" :
     view === "plugin-workbench" ? "plugin-workbench" :
     view === "insurance" ? "insurance" :
     view === "finance" ? "finance" :

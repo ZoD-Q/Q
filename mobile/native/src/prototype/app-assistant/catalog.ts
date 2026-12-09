@@ -1,11 +1,12 @@
 export type AppLocale = 'zh' | 'en';
 export type AppCopy = readonly [string, string];
-export const MODULE_IDS = ['chat', 'history', 'market-data', 'data-service', 'insurance', 'finance', 'wallet', 'plugins', 'plugin-workbench', 'keys', 'social', 'profile'] as const;
+export const MODULE_IDS = ['chat', 'history', 'market-data', 'data-service', 'insurance', 'finance', 'wallet', 'plugins', 'plugin-workbench', 'social', 'profile'] as const;
 export type ModuleId = typeof MODULE_IDS[number];
 const RETIRED_MODULE_TITLES = {
   installments: ['分期', 'Installments'],
   video: ['视频创作', 'Video studio'],
   creators: ['创作者广场', 'Creator feed'],
+  keys: ['API 工作台', 'API workbench'],
 } as const;
 export type RetiredModuleId = keyof typeof RETIRED_MODULE_TITLES;
 export type AppModule = {
@@ -34,9 +35,9 @@ export const APP_MODULES: readonly AppModule[] = [
   { id: 'insurance', title: ['保险', 'Insurance'], access: 'public', assistantRead: true,
     summary: ['搜索险种，比较最多三类保障方向，查看投保前问题、理赔材料参考及官方信息入口。', 'Search coverage types, compare up to three coverage purposes, and read preparation questions, claim-document guidance and official sources.'],
     limits: ['知识导航不是在售产品清单；不报价、投保、核保、收款或办理理赔，人工客服未接通。', 'An educational guide, not live products. No quotes, applications, underwriting, payments, claims handling or connected live support.'] },
-  { id: 'finance', title: ['理财资料', 'Investment information'], access: 'public', assistantRead: false,
-    summary: ['浏览机构与产品公开资料，按页面提供的字段阅读和对比。', 'Browse and compare public provider and product information using the fields shown on the page.'],
-    limits: ['非实时产品库存；不开户、下单或保证收益，广告不作为推荐依据。', 'Not live product inventory. No account opening, orders or guaranteed returns; ads are not evidence for recommendations.'] },
+  { id: 'finance', title: ['理财', 'Investments'], access: 'public', assistantRead: false,
+    summary: ['查看东方财富/天天基金分钟级结构化行情、清晰K线与基金净值，浏览财联社电报与交易所公告，并支持清洗核验与一键AI分析。', 'View minute-level Eastmoney and Tiantian Fund quotes, clear K-line charts, fund NAVs, CLS flashes and exchange notices with data cleansing and AI analysis handoff.'],
+    limits: ['行情与公告按公开接口清洗展示，缺失字段标注不清楚；不开户、不代客下单或承诺收益，广告不作为推荐依据。', 'Quotes and notices are cleansed from public sources with missing fields marked Unclear. No account opening, order execution or guaranteed returns; ads are not evidence for recommendations.'] },
   { id: 'wallet', title: ['钱包', 'Wallet'], access: 'sign-in', assistantRead: false,
     summary: ['查看独立港币支付余额和充值订单；模拟银行账户与原有银行对话保留在单独入口。', 'View the separate HKD payment balance and funding orders; simulated bank accounts and their existing bank-chat flow remain in a separate entry.'],
     limits: ['银行插件 HKD/QDC 为模拟资金；支付充值需服务端开通并核实入账。主助手不读取账户、创建付款或执行转账。', 'Bank-plugin HKD and QDC are simulated. Payment funding requires an enabled backend and verified credit. This assistant does not read accounts, create payments or transfer funds.'] },
@@ -46,9 +47,6 @@ export const APP_MODULES: readonly AppModule[] = [
   { id: 'plugin-workbench', title: ['插件工作台', 'Plugin workbench'], access: 'public', assistantRead: false,
     summary: ['整理插件连接信息和标准接入材料，并前往添加个人连接。', 'Prepare standard plugin connection information and integration materials, then open personal connection setup.'],
     limits: ['不代替服务方部署、授权或公开上架，也不是使用插件的注册门槛。', 'Does not deploy, authorize or publicly list a service, and is not a registration gate for plugin use.'] },
-  { id: 'keys', title: ['API 工作台', 'API workbench'], access: 'provider-connection', assistantRead: false,
-    summary: ['管理个人可灵连接、填写视频生成任务并查询已提交任务。', 'Manage personal Kling connections, prepare generation tasks and check submitted tasks.'],
-    limits: ['需要 Q 登录、供应商权限和提交确认；主助手不能读取密钥或承诺生成成功。', 'Requires Q sign-in, provider access and submission confirmation; the assistant cannot read keys or promise successful generation.'] },
   { id: 'social', title: ['好友与消息', 'Friends and messages'], access: 'sign-in', assistantRead: false,
     summary: ['管理好友申请，进入一对一聊天、阅后消息和关系设置。', 'Manage friend requests, one-to-one chats, disappearing messages and relationship settings.'],
     limits: ['主助手不读取私聊、不自动发信；没有系统离线推送或端到端加密承诺。', 'The assistant does not read private chats or send messages automatically; OS offline push and end-to-end encryption are not provided.'] },
@@ -74,7 +72,7 @@ export function describeAppCapabilities(locale: AppLocale = 'en'): string {
     ? '小Q应用能力目录：以下是当前客户端的功能说明，不是账号权限或服务在线状态。先区分模块咨询、知识问题与执行请求。只有实际完成的工具结果能证明查询成功。只读应用工具限保险目录及公开市场资料，其余模块提供打开入口；打开页面不等于办理成功。不得读取其他私聊、本地财务记录、密钥或自动转账、发信、付费生成。广告不作证据。未部署的新协议或未知连接状态须明确说明。'
     : 'Q capability catalog: these are client feature facts, not account permissions or service health. Distinguish module questions, knowledge questions and action requests. Only completed tool results establish a successful query. App read tools cover insurance metadata and public markets; other modules provide navigation only. Opening a page is not completed business. Never read other private chats, local financial notes or keys, or automatically transfer, send messages or start paid generation. Ads are not evidence. State when tool negotiation or connection status is unavailable.';
   const entries = APP_MODULES.map(item => `${item.id}: ${appCopy(item.title, locale)}. ${appCopy(item.summary, locale)} ${appCopy(item.limits, locale)}`);
-  const retirement = locale === 'zh' ? '分期、视频创作和创作者广场已下线。API 工作台保留个人可灵连接及任务。' : 'The Installments, Video studio and Creator feed pages have been retired. The API workbench handles personal Kling connections and tasks.';
+  const retirement = locale === 'zh' ? '分期、视频创作、创作者广场和 API 工作台已下线。' : 'The Installments, Video studio, Creator feed and API workbench pages have been retired.';
   return [intro, retirement, ...entries].join('\n');
 }
 export const CAPABILITY_GUIDANCE = describeAppCapabilities('en');
